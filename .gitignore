@@ -26,3 +26,6 @@ wheels/
 .claude/*
 !.claude/skills/
 !.claude/skills/**
+
+# 本机数据根与运行时配置
+.tocgen.toml

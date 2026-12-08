@@ -2,7 +2,8 @@
 统一的路径与书名约定（单一事实来源）。
 
 历史上各脚本各自写 `Path("books-todo")` / `BASE_DIR / "books-work"`，既重复又易漂移。
-这里集中定义，全部相对**当前工作目录**（项目根）解析——`toc-*` 命令均在根目录运行。
+这里集中定义，可由 CLI、环境变量或项目根的 .tocgen.toml 指定数据根目录。
+未配置时仍相对**当前工作目录**解析。
 
 ## 书的身份 = 相对路径
 
@@ -22,14 +23,71 @@
 流水线的原子单位始终是**一个 PDF**（主书与答案册是两本独立的书），文件夹只作组织层。
 """
 
+import os
 from pathlib import Path
+import tomllib
 
-BOOKS_TODO = Path("books-todo")   # 待处理 PDF（原始版）
-BOOKS_DONE = Path("books-done")   # 成品 PDF（带书签）+ 拆分输出
-BOOKS_WORK = Path("books-work")   # 中间产物与配置
+_CONFIG_PATH = Path(__file__).resolve().parents[2] / ".tocgen.toml"
 
-BOOKS_CONFIG_PATH = BOOKS_WORK / "books_config.xlsx"   # 每书进度/配置
-SPLIT_CONFIG_PATH = BOOKS_WORK / "split_config.xlsx"   # 全局拆分格式
+
+def _load_config() -> dict:
+    if not _CONFIG_PATH.exists():
+        return {}
+    with _CONFIG_PATH.open("rb") as config_file:
+        return tomllib.load(config_file)
+
+
+def data_dir() -> Path:
+    """当前数据根；set_data_dir(None) 可重新按环境变量、TOML、CWD 选择。"""
+    return _DATA_DIR
+
+
+def books_todo() -> Path:
+    return BOOKS_TODO
+
+
+def books_done() -> Path:
+    return BOOKS_DONE
+
+
+def books_work() -> Path:
+    return BOOKS_WORK
+
+
+def books_config_path() -> Path:
+    # 动态读 BOOKS_WORK，兼容直接 monkeypatch 三棵树根目录的调用方。
+    return BOOKS_WORK / "books_config.xlsx"
+
+
+def split_config_path() -> Path:
+    return BOOKS_WORK / "split_config.xlsx"
+
+
+def paddle_python() -> str | None:
+    return os.environ.get("TOCGEN_PADDLE_PYTHON") or _load_config().get("paddle_python")
+
+
+def ocr_root() -> Path | None:
+    value = os.environ.get("TOCGEN_OCR_ROOT") or _load_config().get("ocr_root")
+    return Path(value) if value is not None else None
+
+
+def set_data_dir(path: str | Path | None) -> Path:
+    """显式设置数据根；None 清除覆盖，回到环境变量 > TOML > 当前目录。"""
+    global _DATA_DIR, BOOKS_TODO, BOOKS_DONE, BOOKS_WORK
+    global BOOKS_CONFIG_PATH, SPLIT_CONFIG_PATH
+    if path is None:
+        path = os.environ.get("TOCGEN_DATA_DIR") or _load_config().get("data_dir", ".")
+    _DATA_DIR = Path(path)
+    BOOKS_TODO = _DATA_DIR / "books-todo"
+    BOOKS_DONE = _DATA_DIR / "books-done"
+    BOOKS_WORK = _DATA_DIR / "books-work"
+    BOOKS_CONFIG_PATH = books_config_path()
+    SPLIT_CONFIG_PATH = split_config_path()
+    return _DATA_DIR
+
+
+set_data_dir(None)
 
 SPLIT_SUFFIX = "_拆分"   # 拆分输出文件夹后缀：books-done/{书}_拆分/
 
@@ -73,6 +131,15 @@ def toc_parsed_path(book: str) -> Path:
 def boundary_overlap_path(book: str) -> Path:
     """边界重叠 sidecar：标记「首页被上一节占顶」的边界条目（详见 boundary.py / split.py）。"""
     return work_dir(book) / "boundary_overlap.txt"
+
+
+def boundary_mask_path(book: str) -> Path:
+    """边界遮盖 sidecar：shared 边界的新章节起始线（详见 boundary.py / split.py）。
+
+    每行 `印刷页|标题|起始线y比例`；拆分时对边界页两侧互补盖白，
+    保证每段内容在所有拆分文件里只出现一次。
+    """
+    return work_dir(book) / "boundary_mask.txt"
 
 
 def boundaries_dir(book: str) -> Path:

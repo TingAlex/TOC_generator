@@ -5,6 +5,7 @@
 """
 
 import argparse
+from pathlib import Path
 import sys
 
 from .. import paths
@@ -30,7 +31,12 @@ def main() -> None:
                         help="批次文件夹编号位数（默认 2 → 01）")
     parser.add_argument("--offset", type=int, default=None,
                         help="手动指定页码偏移量（不指定则从 Excel 配置读取）")
+    parser.add_argument("--data-dir", type=Path, default=None, help="数据根目录")
+    parser.add_argument("--keep-same-page-parent", action="store_true",
+                        help="保留与子标题同页的 1 页父标题壳")
     args = parser.parse_args()
+    if args.data_dir is not None:
+        paths.set_data_dir(args.data_dir)
 
     try:
         book = paths.resolve_book(args.book_name)
@@ -43,6 +49,7 @@ def main() -> None:
             prefix_sep=args.prefix_sep,
             folder_digits=args.folder_digits,
             offset=args.offset,
+            skip_same_page_parent=not args.keep_same_page_parent,
         )
     except (FileNotFoundError, ValueError, LookupError) as e:
         sys.exit(f"错误：{e}")

@@ -6,8 +6,9 @@
 """
 
 import argparse
+from pathlib import Path
 
-from .. import paths, bookconfig
+from .. import paths
 from ..bookconfig import read_books_config, read_split_config, to_bool
 from ..split import run_split
 
@@ -16,7 +17,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="从 Excel 批量拆分 PDF")
     parser.add_argument("--dry-run", action="store_true", help="只列待处理书目，不实际拆分")
     parser.add_argument("--book", type=str, default=None, help="只处理书名含此串的书（部分匹配）")
+    parser.add_argument("--data-dir", type=Path, default=None, help="数据根目录")
     args = parser.parse_args()
+    if args.data_dir is not None:
+        paths.set_data_dir(args.data_dir)
 
     split_cfg = read_split_config()
     print(f"全局拆分格式：{split_cfg}\n")
@@ -57,6 +61,7 @@ def main() -> None:
                 name,
                 level=int(book.get("split_level") or 3),
                 max_pages=split_cfg["max_pages"],
+                skip_same_page_parent=split_cfg["skip_same_page_parent"],
                 max_pages_per_file=split_cfg["max_pages_per_file"],
                 prefix_digits=split_cfg["prefix_digits"],
                 prefix_sep=split_cfg["prefix_sep"],
@@ -65,7 +70,7 @@ def main() -> None:
             )
             if done_col and name in name_to_row:
                 ws.cell(row=name_to_row[name], column=done_col, value=True)
-            wb.save(paths.BOOKS_CONFIG_PATH)
+            wb.save(paths.books_config_path())
             succeeded += 1
             print()
         except Exception as e:

@@ -62,9 +62,13 @@ def main() -> None:
                              "与 --new-notebook 互斥。在线笔记本有 SharePoint 100MB 限制时用此选项。")
     parser.add_argument("--ref-notebook", default=None,
                         help="新建时作「同级参考」的现有在线笔记本名（缺省取第一个在线笔记本）")
-    parser.add_argument("--root", type=Path, default=paths.BOOKS_DONE, help="拆分根目录")
+    parser.add_argument("--root", type=Path, default=None, help="拆分根目录")
     parser.add_argument("--write", action="store_true", help="真正创建（默认 dry-run 只预览）")
+    parser.add_argument("--data-dir", type=Path, default=None, help="数据根目录")
     args = parser.parse_args()
+    if args.data_dir is not None:
+        paths.set_data_dir(args.data_dir)
+    args.root = args.root or paths.books_done()
 
     if args.local_path and args.new_notebook:
         sys.exit("✗ --local-path 与 --new-notebook 互斥，请只选其一。")

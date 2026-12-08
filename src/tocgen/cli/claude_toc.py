@@ -10,6 +10,7 @@
 """
 
 import argparse
+from pathlib import Path
 import sys
 
 from .. import paths, registry as reg, toc as toc_mod
@@ -103,7 +104,13 @@ def main() -> None:
     pb.add_argument("--offset", type=int, default=None, help="PDF页码 = 印刷页码 + offset")
     pb.set_defaults(func=cmd_bookmarks)
 
+    parser.add_argument("--data-dir", type=Path, default=None, help="数据根目录")
+    for command_parser in (pr, pb):
+        command_parser.add_argument("--data-dir", type=Path, default=argparse.SUPPRESS,
+                                    help="数据根目录")
     args = parser.parse_args()
+    if args.data_dir is not None:
+        paths.set_data_dir(args.data_dir)
     args.func(args)
 
 

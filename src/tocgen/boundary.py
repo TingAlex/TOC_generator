@@ -7,8 +7,10 @@
   · 边界页（= 下一节首页）顶部是「新节标题横幅」→ **fresh**：上一节在上一页就结束了，PDF1 已完整。
   · 顶部是「上一节正文 / 习题残留」→ **shared**：需把这页并入 PDF1（split.py 据 sidecar 把前一节 +1 页）。
 
-本模块只负责「找边界 + 渲染顶部裁剪 + 拼 montage + 打印清单」；判读由 Claude 看图完成，
-结果写入 `books-work/{书}/boundary_overlap.txt`（每行 `印刷页|标题`，列出 shared 边界）。
+本模块只负责「找边界 + 渲染顶部裁剪 / 整页网格 + 拼 montage + 打印清单」；判读由 Claude
+看图完成，结果写入 `books-work/{书}/boundary_overlap.txt`（每行 `印刷页|标题`，列出 shared
+边界）。v1.5 起另可用 `grid` 渲染整页 10% 网格，供判读「新章节起始线」并写入
+`boundary_mask.txt`（每行 `印刷页|标题|0.62`），拆分时对边界页两侧互补盖白。
 拼图仅用 pymupdf（不引入 Pillow）。
 """
 
@@ -19,32 +21,73 @@ from . import paths
 _LABEL_H = 20  # montage 每格顶部标签条高度（px，1pt≈1px 渲染）
 
 
-def compute_boundaries(filtered: list[dict], offset: int, total_pages: int) -> list[dict]:
-    """找出所有需判读的边界条目（= 某节向后找到的「同级/父级」下一条，走 level-scan 分支的）。
+def compute_boundaries(filtered: list[dict], offset: int, total_pages: int, *,
+                       skip_same_page_parent: bool = True) -> list[dict]:
+    """找出相邻条目之间页码递增的边界，与 split._section_ranges 同步。
 
     返回按文档顺序、按 `(印刷页, 标题)` 去重的列表：
     `[{page, title, level, pdf_page, prev_title}]`。
     `prev_title` 为文档中紧邻其上的条目标题（= 物理上紧接的 PDF1），仅作清单可读性提示。
+    skip_same_page_parent 与拆分 API 一致；同页条目没有溢出边界，两种模式结果相同。
     """
     seen: set[tuple[int, str]] = set()
     out: list[dict] = []
-    for i, e in enumerate(filtered):
-        lv, start = e["level"], e["page"]
-        # 「紧邻下一条同页」分支：本条仅占一页、无溢出边界，跳过
-        if i + 1 < len(filtered) and filtered[i + 1]["page"] == start:
+    for i in range(len(filtered) - 1):
+        e, nxt = filtered[i], filtered[i + 1]
+        if nxt["page"] <= e["page"]:
             continue
-        for j in range(i + 1, len(filtered)):
-            if filtered[j]["level"] <= lv:
-                nb = filtered[j]
-                key = (nb["page"], nb["title"])
-                pdf_page = nb["page"] + offset
-                if key not in seen and 1 <= pdf_page <= total_pages:
-                    seen.add(key)
-                    out.append({
-                        "page": nb["page"], "title": nb["title"], "level": nb["level"],
-                        "pdf_page": pdf_page, "prev_title": filtered[j - 1]["title"],
-                    })
-                break
+        key = (nxt["page"], nxt["title"])
+        pdf_page = nxt["page"] + offset
+        if key not in seen and 1 <= pdf_page <= total_pages:
+            seen.add(key)
+            out.append({
+                "page": nxt["page"], "title": nxt["title"], "level": nxt["level"],
+                "pdf_page": pdf_page, "prev_title": e["title"],
+            })
+    return out
+
+
+def _emitted_entries(filtered: list[dict], *, skip_same_page_parent: bool = True) -> list[tuple]:
+    """Sections in split order, with the heading of each skipped parent shell.
+
+    A parent belongs to its first emitted child, not to later siblings on the
+    same page (whose own headings must remain independent mask anchors).
+    """
+    parents = {}
+    emitted = []
+    for i, entry in enumerate(filtered):
+        if (i < len(filtered) - 1 and filtered[i + 1]["page"] == entry["page"]
+                and skip_same_page_parent and entry["level"] < filtered[i + 1]["level"]):
+            parents.setdefault(entry["page"], entry["title"])
+            continue
+        emitted.append((entry, parents.pop(entry["page"], None)))
+    return emitted
+
+
+def compute_mask_boundaries(filtered: list[dict], offset: int, total_pages: int,
+                            overlap: set[tuple[int, str]], *,
+                            skip_same_page_parent: bool = True) -> list[dict]:
+    """Shared transitions between emitted sections, including same-page starts."""
+    emitted = _emitted_entries(filtered, skip_same_page_parent=skip_same_page_parent)
+    seen, out = set(), []
+    for (prev, _), (curr, parent) in zip(emitted, emitted[1:]):
+        page, title = curr["page"], curr["title"]
+        pdf_page = page + offset
+        if not 1 <= pdf_page <= total_pages or page < prev["page"]:
+            continue
+        same_page = page == prev["page"]
+        if not same_page:
+            if (page, title) not in overlap:
+                if parent is None or (page, parent) not in overlap:
+                    continue
+                title = parent
+        key = (page, title)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(dict(page=page, title=title, section_title=curr["title"],
+                        heading_title=parent or curr["title"], level=curr["level"],
+                        pdf_page=pdf_page, prev_title=prev["title"], same_page=same_page))
     return out
 
 
@@ -131,4 +174,87 @@ def render_boundaries(book: str, *, offset: int, level: int = 3,
         print(f"\n  montage_{n_mon:02d}.png  ← 序号 {s + 1}–{s + len(chunk)}  ({montage.width}x{montage.height})")
     print(f"\n输出至：{out_dir}")
     print("判读后把 shared 边界写入 boundary_overlap.txt（每行 `印刷页|标题`），再重切。")
+    return boundaries
+
+
+def _grid_cell(doc: fitz.Document, pdf_page: int, dpi: int = 72,
+               step: float = 0.1) -> fitz.Pixmap:
+    """整页渲染 + 每 10% 一条红色水平参考线（线旁标百分比），供人工读出起始线 y 比例。"""
+    page = doc[pdf_page - 1]
+    pix = page.get_pixmap(matrix=fitz.Matrix(dpi / 72, dpi / 72), alpha=False)
+    tmp = fitz.open()
+    canvas = tmp.new_page(width=pix.width, height=pix.height)
+    canvas.insert_image(canvas.rect, pixmap=pix)
+    for i in range(1, 10):
+        y = pix.height * i * step
+        canvas.draw_line(fitz.Point(0, y), fitz.Point(pix.width, y),
+                         color=(1, 0, 0), width=1, overlay=True)
+        canvas.insert_text((6, y - 4), f"{int(round(i * step * 100))}%",
+                           fontsize=10, fontname="helv", color=(1, 0, 0), overlay=True)
+    out = canvas.get_pixmap(matrix=fitz.Matrix(1, 1), alpha=False)
+    tmp.close()
+    return out
+
+
+def render_boundary_grid(book: str, *, offset: int, level: int = 3,
+                         cols: int = 2, per_montage: int = 4,
+                         dpi: int = 72, only_shared: bool = True) -> list[dict]:
+    """渲染 shared 边界页的整页 10% 网格 → books-work/{书}/boundaries/mask_grid_NN.png。
+
+    打印的清单每行就是 `boundary_mask.txt` 的前两列，看图补上第三列 y 比例即可。
+    缺省只渲染 boundary_overlap.txt 已标为 shared 的边界；`only_shared=False` 则渲染全部。
+    """
+    from . import toc as toc_mod, split as split_mod  # 局部导入避免循环
+
+    book = paths.stem(book)
+    toc_path = paths.toc_parsed_path(book)
+    pdf_path = paths.source_pdf(book)
+    if not toc_path.exists():
+        raise FileNotFoundError(f"找不到 TOC 文件：{toc_path}")
+
+    entries = toc_mod.load_file(toc_path)
+    filtered = [e for e in entries if e["level"] <= level]
+    if not filtered:
+        raise ValueError(f"toc_parsed.txt 中没有第 {level} 层及以上条目")
+
+    doc = fitz.open(str(pdf_path))
+    total_pages = len(doc)
+    boundaries = compute_boundaries(filtered, offset, total_pages)
+    if only_shared:
+        overlap = split_mod.load_boundary_overlap(book)
+        boundaries = [b for b in boundaries if (b["page"], b["title"]) in overlap]
+    if not boundaries:
+        print("没有需判读起始线的边界（boundary_overlap.txt 为空？）。")
+        doc.close()
+        return []
+
+    out_dir = paths.boundaries_dir(book)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for old in out_dir.glob("mask_grid_*.png"):
+        old.unlink()
+
+    cells = [(_grid_cell(doc, b["pdf_page"], dpi),
+              f"[{i + 1}] p{b['page']} (PDF {b['pdf_page']})") for i, b in enumerate(boundaries)]
+    doc.close()
+
+    print(f"待定线边界：{len(boundaries)} 个（整页 10% 网格；红线标注 10%…90%）\n")
+    print("序号 | 印刷页 | 下一节（PDF2 首页） | ← 上一节（PDF1）")
+    print("-" * 78)
+    for i, b in enumerate(boundaries):
+        b["cell"] = i + 1
+        print(f"  {i + 1:>2} | {b['page']:>4} | {b['title']}  | {b['prev_title']}")
+
+    n_mon = 0
+    for s in range(0, len(cells), per_montage):
+        n_mon += 1
+        chunk = cells[s:s + per_montage]
+        montage = _build_montage(chunk, cols)
+        fp = out_dir / f"mask_grid_{n_mon:02d}.png"
+        montage.save(str(fp))
+        print(f"\n  mask_grid_{n_mon:02d}.png  ← 序号 {s + 1}–{s + len(chunk)}  "
+              f"({montage.width}x{montage.height})")
+    print(f"\n输出至：{out_dir}")
+    print("看图定出「新章节从几条红线处开始」，写 boundary_mask.txt：")
+    print("  每行 `印刷页|标题|0.62`（y 比例，0<y<1；照抄上表前两列）")
+    print("  再用 toc-split / toc-split-all 重切：PDF1 末页盖白该线以下、PDF2 首页盖白该线以上。")
     return boundaries

@@ -11,9 +11,6 @@ from openpyxl.utils import get_column_letter
 
 from . import paths
 
-BOOKS_CONFIG_PATH = paths.BOOKS_CONFIG_PATH
-SPLIT_CONFIG_PATH = paths.SPLIT_CONFIG_PATH
-
 # books_config.xlsx 列定义：(列名, 说明, 默认值)
 BOOKS_COLS = [
     ("书名",            "书的相对路径（不含扩展名），如 系列/册",         None),
@@ -35,6 +32,7 @@ SPLIT_COLS = [
     ("max_pages_per_file", "单文件最大页数（超出切为_1/_2，空=不限）", None),
     ("prefix_digits",      "文件前缀序号位数（3→001-）",               3),
     ("prefix_sep",         "前缀分隔符",                              "-"),
+    ("skip_same_page_parent", "跳过同页父标题壳（True/False，推荐True）", True),
     ("folder_digits",      "文件夹编号位数（2→01）",                   2),
 ]
 
@@ -78,12 +76,12 @@ def _build_skeleton_ws(ws) -> None:
 
 def ensure_books_config() -> None:
     """确保 books_config.xlsx 存在（仅表头骨架）。供 registry 冷启动调用。"""
-    paths.BOOKS_WORK.mkdir(exist_ok=True)
-    if BOOKS_CONFIG_PATH.exists():
+    paths.BOOKS_WORK.mkdir(parents=True, exist_ok=True)
+    if paths.books_config_path().exists():
         return
     wb = openpyxl.Workbook()
     _build_skeleton_ws(wb.active)
-    wb.save(BOOKS_CONFIG_PATH)
+    wb.save(paths.books_config_path())
 
 
 def init_books_config(pdf_names: list[str]) -> int:
@@ -91,7 +89,7 @@ def init_books_config(pdf_names: list[str]) -> int:
     col_names = [c[0] for c in BOOKS_COLS]
 
     ensure_books_config()
-    wb = openpyxl.load_workbook(BOOKS_CONFIG_PATH)
+    wb = openpyxl.load_workbook(paths.books_config_path())
     ws = wb.active
 
     existing_books = {
@@ -111,7 +109,7 @@ def init_books_config(pdf_names: list[str]) -> int:
         print(f"  + 新增书本：{name}")
 
     _auto_width(ws)
-    wb.save(BOOKS_CONFIG_PATH)
+    wb.save(paths.books_config_path())
     print("  books_config.xlsx 无新增（所有书本已存在）" if added == 0
           else f"  books_config.xlsx 已更新，新增 {added} 本书")
     return added
@@ -119,7 +117,8 @@ def init_books_config(pdf_names: list[str]) -> int:
 
 def init_split_config() -> None:
     """创建 split_config.xlsx（含默认值），已存在则跳过。"""
-    if SPLIT_CONFIG_PATH.exists():
+    paths.BOOKS_WORK.mkdir(parents=True, exist_ok=True)
+    if paths.split_config_path().exists():
         print("  split_config.xlsx 已存在，跳过创建")
         return
 
@@ -134,13 +133,13 @@ def init_split_config() -> None:
     ws.row_dimensions[2].height = 40
     ws.freeze_panes = "A3"
     _auto_width(ws)
-    wb.save(SPLIT_CONFIG_PATH)
+    wb.save(paths.split_config_path())
     print("  split_config.xlsx 已创建（默认值）")
 
 
 def run_init() -> None:
     """toc-init 入口：递归扫描 books-todo/(与 books-done/) 登记新书，并建 split_config。"""
-    paths.BOOKS_WORK.mkdir(exist_ok=True)
+    paths.BOOKS_WORK.mkdir(parents=True, exist_ok=True)
 
     # 递归发现：书可嵌套在系列 / 教辅文件夹下，key 是相对目录根的路径（见 paths 模块）
     pdf_names: list[str] = []
@@ -168,8 +167,8 @@ def run_init() -> None:
     init_split_config()
     print()
     print(f"完成！配置文件位于：{paths.BOOKS_WORK}")
-    print(f"  · {BOOKS_CONFIG_PATH.name}")
-    print(f"  · {SPLIT_CONFIG_PATH.name}")
+    print(f"  · {paths.books_config_path().name}")
+    print(f"  · {paths.split_config_path().name}")
 
 
 # ── 读取（供拆分流程使用） ──────────────────────────────────────────────────
@@ -187,12 +186,12 @@ def to_bool(val) -> bool:
 def read_split_config() -> dict:
     """读 split_config.xlsx 的全局拆分格式默认值。"""
     defaults = {"max_pages": 100, "prefix_digits": 3, "prefix_sep": "-",
-                "folder_digits": 2, "max_pages_per_file": None}
-    if not SPLIT_CONFIG_PATH.exists():
-        print(f"警告：找不到 {SPLIT_CONFIG_PATH.name}，使用内置默认值")
+                "folder_digits": 2, "max_pages_per_file": None, "skip_same_page_parent": True}
+    if not paths.split_config_path().exists():
+        print(f"警告：找不到 {paths.split_config_path().name}，使用内置默认值")
         return defaults
 
-    wb = openpyxl.load_workbook(SPLIT_CONFIG_PATH, read_only=True, data_only=True)
+    wb = openpyxl.load_workbook(paths.split_config_path(), read_only=True, data_only=True)
     ws = wb.active
     headers = [cell.value for cell in ws[1]]
     values_row = list(ws.iter_rows(min_row=3, max_row=3, values_only=True))
@@ -203,6 +202,8 @@ def read_split_config() -> dict:
     cfg = dict(zip(headers, values_row[0]))
     raw_mpf = cfg.get("max_pages_per_file")
     return {
+        "skip_same_page_parent": to_bool(cfg.get("skip_same_page_parent", True))
+        if "skip_same_page_parent" in cfg and cfg.get("skip_same_page_parent") is not None else True,
         "max_pages":          int(cfg.get("max_pages",     defaults["max_pages"])),
         "max_pages_per_file": int(raw_mpf) if raw_mpf else None,
         "prefix_digits":      int(cfg.get("prefix_digits", defaults["prefix_digits"])),
@@ -216,11 +217,11 @@ def read_books_config():
     读 books_config.xlsx。返回 (workbook, [book_dict,…], {列名: 1-based 列号})。
     workbook 保持打开，供调用方写回（如标记 拆分完成）后 save。
     """
-    if not BOOKS_CONFIG_PATH.exists():
+    if not paths.books_config_path().exists():
         raise FileNotFoundError(
-            f"找不到 {BOOKS_CONFIG_PATH}。请先运行 toc-init 生成配置文件。")
+            f"找不到 {paths.books_config_path()}。请先运行 toc-init 生成配置文件。")
 
-    wb = openpyxl.load_workbook(BOOKS_CONFIG_PATH)
+    wb = openpyxl.load_workbook(paths.books_config_path())
     ws = wb.active
     headers = {cell.value: cell.column for cell in ws[1] if cell.value}
     books = []

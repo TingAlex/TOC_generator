@@ -9,8 +9,6 @@ state dict 字段 ←→ Excel 列名见 _STATE_TO_COL。书本主键统一为 "
 
 from . import paths
 
-BOOKS_CONFIG = paths.BOOKS_CONFIG_PATH
-
 # state dict 字段 → Excel 列名
 _STATE_TO_COL = {
     "offset":          "offset",
@@ -46,14 +44,14 @@ def _toc_pages_to_str(val) -> str:
 
 def load() -> dict:
     """聚合所有书本状态为 {书名.pdf: state_dict}。Excel 不存在则返回空。"""
-    if BOOKS_CONFIG.exists():
+    if paths.books_config_path().exists():
         return _load_from_excel()
     return {}
 
 
 def save(registry: dict) -> None:
     """写入 books_config.xlsx；Excel 不存在则先建空表骨架。"""
-    if not BOOKS_CONFIG.exists():
+    if not paths.books_config_path().exists():
         from . import bookconfig
         bookconfig.ensure_books_config()
     _save_to_excel(registry)
@@ -63,7 +61,7 @@ def save(registry: dict) -> None:
 
 def _load_from_excel() -> dict:
     import openpyxl
-    wb = openpyxl.load_workbook(BOOKS_CONFIG, data_only=True, read_only=True)
+    wb = openpyxl.load_workbook(paths.books_config_path(), data_only=True, read_only=True)
     ws = wb.active
     headers = [cell.value for cell in ws[1]]
     registry: dict[str, dict] = {}
@@ -101,7 +99,7 @@ def _load_from_excel() -> dict:
 
 def _save_to_excel(registry: dict) -> None:
     import openpyxl
-    wb = openpyxl.load_workbook(BOOKS_CONFIG)
+    wb = openpyxl.load_workbook(paths.books_config_path())
     ws = wb.active
 
     headers: dict[str, int] = {cell.value: cell.column for cell in ws[1] if cell.value}
@@ -127,4 +125,4 @@ def _save_to_excel(registry: dict) -> None:
                 val = _toc_pages_to_str(val)
             ws.cell(row=target_row, column=headers[col_name], value=val)
 
-    wb.save(BOOKS_CONFIG)
+    wb.save(paths.books_config_path())

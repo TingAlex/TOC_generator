@@ -34,7 +34,7 @@ wheels = [
 
 [[package]]
 name = "pdf-toc"
-version = "1.4.2"
+version = "1.5.0"
 source = { editable = "." }
 dependencies = [
     { name = "comtypes", marker = "sys_platform == 'win32'" },

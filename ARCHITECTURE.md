@@ -60,6 +60,12 @@ toc_parsed.txt、书签和拆分输出。文件夹只作组织层，拆分算法
 
 ### 相关 API（全在 `paths.py`）
 
+数据根由 `paths.set_data_dir()` / CLI `--data-dir` > `TOCGEN_DATA_DIR` > 项目根
+`.tocgen.toml` 的 `data_dir` > 当前目录选择；三棵树及两张配置 Excel 一起切换。
+`.tocgen.toml.example` 提供模板，本机 `.tocgen.toml` 不入库；相对配置路径相对 CWD。
+`paths.paddle_python()` / `paths.ocr_root()` 分别读 `TOCGEN_PADDLE_PYTHON` / `TOCGEN_OCR_ROOT`
+或 TOML 同名键，无内置默认值。GPU worker 按脚本路径调用，不要求 Paddle 环境安装 tocgen。
+
 | 函数 | 用途 |
 |------|------|
 | `stem(book)` | 规整成主键：反斜杠→`/`、去 `.pdf`、去首尾 `/` |
@@ -103,13 +109,15 @@ cli/*            ← 薄壳：仅 argparse + 打印，不含业务逻辑
 
 | 模块 | 职责 |
 |------|------|
-| `paths.py` | 数据目录与书名约定的**单一事实来源**（books-todo/done/work、源 PDF 解析、工作目录助手）。全部相对 CWD（命令在项目根运行） |
+| `paths.py` | 数据目录与书名约定的**单一事实来源**；支持 CLI、环境变量、项目 TOML 配置及 CWD 默认值 |
 | `toc.py` | 目录模型：`load_file`（读 toc_parsed.txt）、`dumps`/`save`、`check_nondecreasing`（页码不递减校验） |
 | `pdf.py` | 无状态 PDF 工具：`parse_page_spec`、`render_pages_to_images`、`write_bookmarks`、`sanitize_filename` |
 | `registry.py` | 每书状态读写，唯一存储 `books_config.xlsx`；Excel 缺失时经 `bookconfig.ensure_books_config` 建骨架再写 |
 | `bookconfig.py` | 两张 Excel 的模板、创建、读取（`books_config` + `split_config`）；`run_init` 为 `toc-init` 入口 |
-| `split.py` | `run_split`：按 `toc_parsed.txt` 拆分（用 toc 校验、pdf 切页、registry 取 offset）；`load_boundary_overlap` 读边界重叠 sidecar |
-| `boundary.py` | 拆分边界分析：`compute_boundaries`（找相邻两节的边界）+ 渲染边界页顶部裁剪 + 拼 montage（仅 pymupdf），供 Claude 看图判读 fresh/shared |
+| `split.py` | `run_split`：按 `toc_parsed.txt` 拆分（用 toc 校验、pdf 切页、registry 取 offset）；`load_boundary_overlap` 读边界重叠 sidecar、`load_boundary_mask` 读遮盖 sidecar、`_mask_boundary_page` 画互补白矩形 |
+| `boundary.py` | 拆分边界分析：`compute_boundaries`（找相邻两节边界）+ 渲染顶部裁剪（`render`）/ 整页 10% 网格（`grid`）+ 拼 montage（仅 pymupdf），供 Claude 判读 fresh/shared 与起始线 |
+| `mask_auto.py` | shared 边界编排、三级版面来源、像素空白带定线、竖版/双页选择性几何、审计报告和四宫格预览 |
+| `paddle_worker.py` | 独立 GPU 环境批处理 CLI；整批只加载一次 PP-DocLayout_plus-L，输出可视页面归一化框 |
 | `onenote/client.py` | OneNote 桌面 COM 薄封装：读层级、建分区组/分区/在线笔记本、创建/读写页 XML、显式同步、改/删页、打印定向与页轮询 |
 | `onenote/common.py` | 多个 OneNote CLI 共享：`DEFAULT_NOTEBOOK`、`section_number`、`sorted_pdfs`/`expected_titles`、`resolve_scope`、文件夹助手 |
 | `onenote/copy.py` | 原生整页副本的 XPS/图片只读摘要、内容核验与前缀续跑；不写 Page XML |
@@ -117,7 +125,7 @@ cli/*            ← 薄壳：仅 argparse + 打印，不含业务逻辑
 | `onenote/printer.py` | 打印后端：定位 SumatraPDF + `print_pdf`（静默打印到 OneNote 桌面打印机） |
 | `onenote/fix.py` | 修复 OneNote「正在清理…」卡死：`fix_relaunch`（杀进程+重启+等就绪，**不删任何文件**） |
 | `cli/claude_toc.py` | `toc-claude`：Pipeline 1 的两个纯本地步骤——`render`（渲染目录页）与 `bookmarks`（由 toc_parsed.txt 写书签）；中间看图识别由 Claude 完成 |
-| `cli/boundaries.py` | `toc-boundaries render`：渲染拆分边界页顶部 montage，供 Claude 判读 fresh/shared（边界重叠用） |
+| `cli/boundaries.py` | `render`（顶部 montage）、`grid`（整页网格）、`auto-mask`（单书或 `--all` 自动选择性遮罩） |
 | `cli/*.py` | `toc-*` 命令入口（见 README 命令速查），各暴露 `main()`；`onenote_copy_online.py` 是 Pipeline 5 薄入口 |
 
 ---
@@ -217,8 +225,9 @@ bookmark_count 拆分完成 边界已判读 边界shared数`。
 
 ### 1. 章节 → 输出文件（每个文件 ≤ max_pages_per_file）
 
-每个条目（level ≤ 拆分层级）算出 PDF 页面范围（`_section_ranges`）；父条目与其首个子条目同页时
-只占那一页（「紧邻下一条同页 → 本条仅占一页」，避免章/节标题页与子条目内容重复整段）。再把每个
+每个条目（level ≤ 拆分层级）算出 PDF 页面范围（`_section_ranges`）；默认 `skip_same_page_parent=True`
+跳过与首个子条目同页的父标题壳，不改变完整 TOC/书签。False 时保留一页父标题文件，
+单书 CLI 用 `--keep-same-page-parent`，批量从 `split_config.xlsx` 读取。同级同页条目仍各保留一页。再把每个
 范围按 `max_pages_per_file` 切片（`_plan_files`）：
 
 ```python
@@ -299,6 +308,88 @@ toc_parsed.txt(+offset) ──toc-boundaries render──▶ books-work/{书}/bo
 - **判读偏安全**：把 shared 误判成 fresh 会让 PDF1 残缺（违约束），故**存疑就标 shared**（宁多一页不残缺）。
 - **影响最小化**：overlap 只给个别节 +1 页。若该 +1 没把后续文件挤过 `max_pages` 文件夹边界
   （可在重切前用计划对比算出），则**只有那一个 PDF1 文件变**，就地重切它即可，无需全量重切/重同步。
+
+### 5. 边界选择性遮盖（boundary_mask.txt）
+
+**§4 的遗留问题**：整页并入让 PDF1 完整了，但那张边界页**同时是 PDF1 末页和 PDF2 首页**。
+页面上「起始线」以上属于上一节、以下属于新章节；两份副本各显示整页 → 上一节结尾与新章节开头
+被看了两遍。用户要求「即便拆分了，每个内容也都只出现一份」。
+
+**做法：两侧互补盖白**。为每个 shared 边界标定「新章节起始线」`y`（页面顶部往下几分之几），
+拆分时对**该页的两份副本**分别画白色矩形：
+
+| 副本 | 保留 | 盖白 | 可见内容 |
+|------|------|------|----------|
+| PDF1 末页（`abs_page == f.end`） | 上半（旧节残留） | `[y, 1]` 下半 | 只有上一节 |
+| PDF2 首页（`abs_page == f.start`） | 下半（新章节） | `[0, y]` 上半 | 只有新章节 |
+
+上表为兼容的 3 列旧格式。5 列选择性格式只覆盖正文带；显式 `rects` 支持双页/多栏。
+源 PDF 本身**不被修改**（只在 `out_doc` 副本上绘制）。
+
+`load_boundary_mask()` 返回 `dict[(印刷页, 标题), MaskSpec]`，其中 `MaskSpec` 保存两侧归一化矩形：
+
+| 格式 | PDF1 末页遮罩 | PDF2 首页遮罩 |
+|------|-------------|-------------|
+| `page\|title\|cut` | `(0,cut,1,1)` | `(0,0,1,cut)` |
+| `page\|title\|cut\|top\|bottom` | `(0,cut,1,bottom)` | `(0,top,1,cut)` |
+| `page\|title\|rects\|pdf1_rects\|pdf2_rects` | 指定矩形 | 指定矩形 |
+
+矩形列表为分号分隔的 `x0,y0,x1,y1`，`-` 为空；均在 `[0,1]` 且严格有序。
+5 列须满足 `0 <= top < cut < bottom <= 1`。仅贴外边界（阈值 `.005/.995`）的边加 2pt
+抗锯齿余量，内部切线、家具边界、中心书脊零余量。`_mask_boundary_page` 仍接受旧 float 调用。
+
+**数据流**：
+
+```
+boundary_overlap.txt ──toc-boundaries grid──▶ boundaries/mask_grid_NN.png（整页 + 10%…90% 红线）
+   only_shared=True 时只渲染已判为 shared 的边界（缺省）；--all-boundaries 渲染全部
+                                    │  Claude 看图定「新章节从第几条红线开始」
+                                    ▼
+   books-work/{书}/boundary_mask.txt   每行 `印刷页|标题|0.62`（键与 overlap 完全一致）
+                                    │  run_split → load_boundary_mask()
+                                    ▼
+   mask_lines: {绝对PDF页: MaskSpec} → _mask_boundary_page(page, spec, side) → draw_rect(白, overlay=True)
+```
+
+**实现要点**：
+
+- **键一致性**：`boundary_mask.txt` 的 `(印刷页, 标题)` 必须存在于 `boundary_overlap.txt`。
+  不是 shared 边界的条目打印警告并忽略，避免误盖不重复的页。绝对页 `= 印刷页 + offset`，
+  越界同样忽略。解析坏行（缺列、非数字、`y` 不在 `(0,1)`）跳过而不中断拆分。
+- **旋转页坐标**：`page.rect` 是**旋转后**的可视矩形，而 `draw_rect` 用**未旋转**坐标，
+  故 `target = shown * page.derotation_matrix`。已对 0/90/180/270 度验证（见回归测试）。
+- **只对首尾页生效**：若某边界绝对页落在某个输出文件的**中间**（例如 `max_pages_per_file`
+  切片恰好把它切进中段），打印警告且不遮盖——此时本就不存在两份副本，盖白反而丢内容。
+  单页文件首尾相同时按所属章节选择一侧，避免互补遮罩叠加擦掉全部正文。
+- **向后兼容**：`boundary_mask.txt` 不存在 → `load_boundary_mask` 返回空 dict → 零遮盖，
+  已拆完的书升级后行为完全不变；`toc-split-all` 也不会因新字段重跑已完成行。
+- **不改页数**：遮盖只改像素，不改 `_section_ranges` / `_plan_files` / 装箱结果，
+  因此文件夹布局、OneNote 分区页数与 §4 的「只重切受影响文件」结论都保持成立。
+
+**回归测试**：`tests/test_boundary_mask.py` 在临时目录合成一本 6 页的书（不触碰真实输出），
+覆盖三种 sidecar、四种旋转、家具与书脊像素保留、单页章节及无 sidecar 的兼容。
+
+### 6. 自动遮罩（toc-boundaries auto-mask）
+
+`auto_mask_book(book, level=3, offset=None, force=False, preview=True)` 读取 TOC、shared 清单和
+registry offset，用 `boundary.compute_boundaries` 过滤出实际 shared 边界。无边界时返回 `shared=0`，不建遮罩。
+
+版面来源按顺序查找：本书 `boundaries/layout/pNNNN.json` → `ocr_root` 下
+`layout-plus-batch-20261027/validation.json` 按 PDF stem 匹配的 raw 结果 → GPU worker。
+预计算框归一化后缓存；可复用 `direct-ocr-20261024/runs/{id}/predictions/PP-StructureV3-formula-gpu_0`
+中的标题文字（SequenceMatcher >= .55）。`--force` 跳过本地缓存，仍优先复用预计算 OCR。
+`auto_mask_books` / CLI `--all` 收集所有未缓存页，以一次 subprocess 调用共享模型加载；worker 只依赖
+stdlib、PyMuPDF、paddleocr，2x 渲染并写每页 JSON。
+
+竖版（宽 <= 高 * 1.15）生成 5 列；先匹配 Structure/PDF 嵌入标题，再选 layout 标题，否则像素兜底。
+横版逐半页求正文带，按左半页中段标题、右半页顶部或中段标题生成不同矩形；中心书脊由纵向空白带定位。
+沿用实验脚本的 `BLANK_MIN_FRAC=.006`、`FURNITURE_SAFE_FRAC=.008`、`INK_ROW_MIN=2`：
+OCR 框只限定窗口，最终线取渲染墨迹之间的空白带。缺页眉/页脚会记录低置信度；横版无页眉但正文
+起点清晰时正常处理，不因此降级。
+
+输出为 `boundary_mask.txt`、`boundaries/mask_report.json`（逐项模式、方法、原因、来源、矩形）及
+`boundaries/mask_preview/cmp_NNNN.png`（四宫格，含切线/正文/书脊虚线）；`--no-preview` 省略 PNG。
+`tests/test_mask_auto.py` 用合成页面和 JSON 验证几何、三级来源、跨书单批次、缓存及 CLI，无需 GPU。
 
 ---
 

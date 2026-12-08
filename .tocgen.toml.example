@@ -1,0 +1,12 @@
+# Copy to .tocgen.toml in the repository root (the local file is gitignored).
+# All keys are optional. Relative paths are relative to the current working
+# directory; the config file itself is always read from the repository root.
+# Data root priority: CLI --data-dir / paths.set_data_dir() > TOCGEN_DATA_DIR
+# > data_dir below > current working directory. Contains books-todo/done/work.
+# data_dir = "D:/tocgen-data"
+
+# Runtime settings: environment variables TOCGEN_PADDLE_PYTHON and
+# TOCGEN_OCR_ROOT override these values. Neither setting has a built-in default.
+# Use forward slashes in Windows TOML paths to avoid backslash escaping.
+paddle_python = "C:/path/to/paddle-env/Scripts/python.exe"
+ocr_root = "D:/scanbook-data"
