@@ -10,8 +10,7 @@ tocgen —— PDF 目录识别 · 书签 · 按章节拆分 · OneNote 本地整
 Pipeline 1（识别目录→写书签）由 Claude 自身多模态能力完成：toc-claude 渲染目录页，
 Claude 看图写出 toc_parsed.txt，toc-claude 再写书签——全程不调用任何外部 AI API。
 
-数据目录（books-todo/ books-done/ books-work/）相对**当前工作目录**解析，
-因此所有 `toc-*` 命令都应在项目根目录下运行。
+数据目录（books-todo/ books-done/ books-work/ 等）通过 `.tocgen.toml`、`TOCGEN_DATA_DIR` 或当前工作目录解析。
 """
 
-__version__ = "1.3.0"
+__version__ = "1.5.0"

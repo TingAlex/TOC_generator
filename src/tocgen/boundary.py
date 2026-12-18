@@ -78,15 +78,17 @@ def compute_mask_boundaries(filtered: list[dict], offset: int, total_pages: int,
         same_page = page == prev["page"]
         if not same_page:
             if (page, title) not in overlap:
-                if parent is None or (page, parent) not in overlap:
+                aliases = ([parent] if parent is not None else []) + list(curr.get("alias_titles", ()))
+                alias = next((alt for alt in aliases if (page, alt) in overlap), None)
+                if alias is None:
                     continue
-                title = parent
+                title = alias
         key = (page, title)
         if key in seen:
             continue
         seen.add(key)
         out.append(dict(page=page, title=title, section_title=curr["title"],
-                        heading_title=parent or curr["title"], level=curr["level"],
+                        heading_title=curr.get("heading_title") or parent or curr["title"], level=curr["level"],
                         pdf_page=pdf_page, prev_title=prev["title"], same_page=same_page))
     return out
 
@@ -105,16 +107,15 @@ def _build_montage(cells: list[tuple[fitz.Pixmap, str]], cols: int) -> fitz.Pixm
     ch = max(c.height for c, _ in cells)
     cell_w, cell_h = cw, ch + _LABEL_H
     rows = (len(cells) + cols - 1) // cols
-    doc = fitz.open()
-    page = doc.new_page(width=cell_w * cols, height=cell_h * rows)
-    for k, (pix, label) in enumerate(cells):
-        col, row = k % cols, k // cols
-        x0, y0 = col * cell_w, row * cell_h
-        page.insert_text((x0 + 4, y0 + 14), label, fontsize=11, fontname="helv", color=(0.6, 0, 0))
-        img_rect = fitz.Rect(x0, y0 + _LABEL_H, x0 + pix.width, y0 + _LABEL_H + pix.height)
-        page.insert_image(img_rect, pixmap=pix)
-    out = page.get_pixmap(matrix=fitz.Matrix(1, 1), alpha=False)
-    doc.close()
+    with fitz.open() as doc:
+        page = doc.new_page(width=cell_w * cols, height=cell_h * rows)
+        for k, (pix, label) in enumerate(cells):
+            col, row = k % cols, k // cols
+            x0, y0 = col * cell_w, row * cell_h
+            page.insert_text((x0 + 4, y0 + 14), label, fontsize=11, fontname="helv", color=(0.6, 0, 0))
+            img_rect = fitz.Rect(x0, y0 + _LABEL_H, x0 + pix.width, y0 + _LABEL_H + pix.height)
+            page.insert_image(img_rect, pixmap=pix)
+        out = page.get_pixmap(matrix=fitz.Matrix(1, 1), alpha=False)
     return out
 
 
@@ -127,7 +128,7 @@ def render_boundaries(book: str, *, offset: int, level: int = 3,
     """
     from . import toc as toc_mod  # 局部导入避免循环
 
-    book = paths.stem(book)
+    book = paths.checked_stem(book)
     toc_path = paths.toc_parsed_path(book)
     pdf_path = paths.source_pdf(book)
     if not toc_path.exists():
@@ -138,40 +139,41 @@ def render_boundaries(book: str, *, offset: int, level: int = 3,
     if not filtered:
         raise ValueError(f"toc_parsed.txt 中没有第 {level} 层及以上条目")
 
-    doc = fitz.open(str(pdf_path))
-    total_pages = len(doc)
-    boundaries = compute_boundaries(filtered, offset, total_pages)
-    if not boundaries:
-        print("没有需判读的边界。")
-        doc.close()
-        return []
+    if cols < 1 or per_montage < 1 or dpi < 1:
+        raise ValueError("列数、每张拼图的格数和 DPI 须为正数")
+    if not 0 < top_frac <= 1:
+        raise ValueError("裁剪比例须大于 0 且不超过 1")
+    with fitz.open(str(pdf_path)) as doc:
+        total_pages = len(doc)
+        boundaries = compute_boundaries(filtered, offset, total_pages)
+        if not boundaries:
+            print("没有需判读的边界。")
+            return []
 
-    out_dir = paths.boundaries_dir(book)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    # 清掉旧 montage，避免与本次清单错位
-    for old in out_dir.glob("montage_*.png"):
-        old.unlink()
+        out_dir = paths.boundaries_dir(book)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        # 清掉旧 montage，避免与本次清单错位
+        for old in out_dir.glob("montage_*.png"):
+            old.unlink()
 
-    cells = [(_top_crop(doc, b["pdf_page"], top_frac, dpi),
-              f"[{i + 1}] p{b['page']} (PDF {b['pdf_page']})") for i, b in enumerate(boundaries)]
-    doc.close()
+        print(f"源 PDF：{pdf_path.name}，共 {total_pages} 页；offset={offset}，level={level}")
+        print(f"待判读边界：{len(boundaries)} 个（渲染各边界页顶部 {int(top_frac * 100)}%）\n")
+        print("序号 | 印刷页 | 下一节（PDF2 首页，待判 fresh/shared） | ← 上一节（PDF1）")
+        print("-" * 78)
+        for i, b in enumerate(boundaries):
+            b["cell"] = i + 1
+            print(f"  {i + 1:>2} | {b['page']:>4} | {b['title']}  | {b['prev_title']}")
 
-    print(f"源 PDF：{pdf_path.name}，共 {total_pages} 页；offset={offset}，level={level}")
-    print(f"待判读边界：{len(boundaries)} 个（渲染各边界页顶部 {int(top_frac * 100)}%）\n")
-    print("序号 | 印刷页 | 下一节（PDF2 首页，待判 fresh/shared） | ← 上一节（PDF1）")
-    print("-" * 78)
-    for i, b in enumerate(boundaries):
-        b["cell"] = i + 1
-        print(f"  {i + 1:>2} | {b['page']:>4} | {b['title']}  | {b['prev_title']}")
-
-    n_mon = 0
-    for s in range(0, len(cells), per_montage):
-        n_mon += 1
-        chunk = cells[s:s + per_montage]
-        montage = _build_montage(chunk, cols)
-        fp = out_dir / f"montage_{n_mon:02d}.png"
-        montage.save(str(fp))
-        print(f"\n  montage_{n_mon:02d}.png  ← 序号 {s + 1}–{s + len(chunk)}  ({montage.width}x{montage.height})")
+        # 每次只保留一张拼图的原始像素，避免大书整批常驻内存。
+        for n_mon, s in enumerate(range(0, len(boundaries), per_montage), 1):
+            cells = [(_top_crop(doc, b["pdf_page"], top_frac, dpi),
+                      f"[{b['cell']}] p{b['page']} (PDF {b['pdf_page']})")
+                     for b in boundaries[s:s + per_montage]]
+            montage = _build_montage(cells, cols)
+            fp = out_dir / f"montage_{n_mon:02d}.png"
+            montage.save(str(fp))
+            print(f"\n  montage_{n_mon:02d}.png  ← 序号 {s + 1}–{s + len(cells)}  ({montage.width}x{montage.height})")
+            del cells, montage
     print(f"\n输出至：{out_dir}")
     print("判读后把 shared 边界写入 boundary_overlap.txt（每行 `印刷页|标题`），再重切。")
     return boundaries
@@ -182,17 +184,16 @@ def _grid_cell(doc: fitz.Document, pdf_page: int, dpi: int = 72,
     """整页渲染 + 每 10% 一条红色水平参考线（线旁标百分比），供人工读出起始线 y 比例。"""
     page = doc[pdf_page - 1]
     pix = page.get_pixmap(matrix=fitz.Matrix(dpi / 72, dpi / 72), alpha=False)
-    tmp = fitz.open()
-    canvas = tmp.new_page(width=pix.width, height=pix.height)
-    canvas.insert_image(canvas.rect, pixmap=pix)
-    for i in range(1, 10):
-        y = pix.height * i * step
-        canvas.draw_line(fitz.Point(0, y), fitz.Point(pix.width, y),
-                         color=(1, 0, 0), width=1, overlay=True)
-        canvas.insert_text((6, y - 4), f"{int(round(i * step * 100))}%",
-                           fontsize=10, fontname="helv", color=(1, 0, 0), overlay=True)
-    out = canvas.get_pixmap(matrix=fitz.Matrix(1, 1), alpha=False)
-    tmp.close()
+    with fitz.open() as tmp:
+        canvas = tmp.new_page(width=pix.width, height=pix.height)
+        canvas.insert_image(canvas.rect, pixmap=pix)
+        for i in range(1, 10):
+            y = pix.height * i * step
+            canvas.draw_line(fitz.Point(0, y), fitz.Point(pix.width, y),
+                             color=(1, 0, 0), width=1, overlay=True)
+            canvas.insert_text((6, y - 4), f"{int(round(i * step * 100))}%",
+                               fontsize=10, fontname="helv", color=(1, 0, 0), overlay=True)
+        out = canvas.get_pixmap(matrix=fitz.Matrix(1, 1), alpha=False)
     return out
 
 
@@ -206,7 +207,7 @@ def render_boundary_grid(book: str, *, offset: int, level: int = 3,
     """
     from . import toc as toc_mod, split as split_mod  # 局部导入避免循环
 
-    book = paths.stem(book)
+    book = paths.checked_stem(book)
     toc_path = paths.toc_parsed_path(book)
     pdf_path = paths.source_pdf(book)
     if not toc_path.exists():
@@ -217,42 +218,41 @@ def render_boundary_grid(book: str, *, offset: int, level: int = 3,
     if not filtered:
         raise ValueError(f"toc_parsed.txt 中没有第 {level} 层及以上条目")
 
-    doc = fitz.open(str(pdf_path))
-    total_pages = len(doc)
-    boundaries = compute_boundaries(filtered, offset, total_pages)
-    if only_shared:
-        overlap = split_mod.load_boundary_overlap(book)
-        boundaries = [b for b in boundaries if (b["page"], b["title"]) in overlap]
-    if not boundaries:
-        print("没有需判读起始线的边界（boundary_overlap.txt 为空？）。")
-        doc.close()
-        return []
+    if cols < 1 or per_montage < 1 or dpi < 1:
+        raise ValueError("列数、每张拼图的格数和 DPI 须为正数")
+    with fitz.open(str(pdf_path)) as doc:
+        total_pages = len(doc)
+        boundaries = compute_boundaries(filtered, offset, total_pages)
+        if only_shared:
+            overlap = split_mod.load_boundary_overlap(book)
+            boundaries = [b for b in boundaries if (b["page"], b["title"]) in overlap]
+        if not boundaries:
+            print("没有需判读起始线的边界（boundary_overlap.txt 为空？）。")
+            return []
 
-    out_dir = paths.boundaries_dir(book)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    for old in out_dir.glob("mask_grid_*.png"):
-        old.unlink()
+        out_dir = paths.boundaries_dir(book)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for old in out_dir.glob("mask_grid_*.png"):
+            old.unlink()
 
-    cells = [(_grid_cell(doc, b["pdf_page"], dpi),
-              f"[{i + 1}] p{b['page']} (PDF {b['pdf_page']})") for i, b in enumerate(boundaries)]
-    doc.close()
+        print(f"待定线边界：{len(boundaries)} 个（整页 10% 网格；红线标注 10%…90%）\n")
+        print("序号 | 印刷页 | 下一节（PDF2 首页） | ← 上一节（PDF1）")
+        print("-" * 78)
+        for i, b in enumerate(boundaries):
+            b["cell"] = i + 1
+            print(f"  {i + 1:>2} | {b['page']:>4} | {b['title']}  | {b['prev_title']}")
 
-    print(f"待定线边界：{len(boundaries)} 个（整页 10% 网格；红线标注 10%…90%）\n")
-    print("序号 | 印刷页 | 下一节（PDF2 首页） | ← 上一节（PDF1）")
-    print("-" * 78)
-    for i, b in enumerate(boundaries):
-        b["cell"] = i + 1
-        print(f"  {i + 1:>2} | {b['page']:>4} | {b['title']}  | {b['prev_title']}")
-
-    n_mon = 0
-    for s in range(0, len(cells), per_montage):
-        n_mon += 1
-        chunk = cells[s:s + per_montage]
-        montage = _build_montage(chunk, cols)
-        fp = out_dir / f"mask_grid_{n_mon:02d}.png"
-        montage.save(str(fp))
-        print(f"\n  mask_grid_{n_mon:02d}.png  ← 序号 {s + 1}–{s + len(chunk)}  "
-              f"({montage.width}x{montage.height})")
+        # 每次只保留一张拼图的原始像素，避免大书整批常驻内存。
+        for n_mon, s in enumerate(range(0, len(boundaries), per_montage), 1):
+            cells = [(_grid_cell(doc, b["pdf_page"], dpi),
+                      f"[{b['cell']}] p{b['page']} (PDF {b['pdf_page']})")
+                     for b in boundaries[s:s + per_montage]]
+            montage = _build_montage(cells, cols)
+            fp = out_dir / f"mask_grid_{n_mon:02d}.png"
+            montage.save(str(fp))
+            print(f"\n  mask_grid_{n_mon:02d}.png  ← 序号 {s + 1}–{s + len(cells)}  "
+                  f"({montage.width}x{montage.height})")
+            del cells, montage
     print(f"\n输出至：{out_dir}")
     print("看图定出「新章节从几条红线处开始」，写 boundary_mask.txt：")
     print("  每行 `印刷页|标题|0.62`（y 比例，0<y<1；照抄上表前两列）")

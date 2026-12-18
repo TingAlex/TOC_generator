@@ -44,6 +44,15 @@ class OneNoteBatchTests(unittest.TestCase):
             self.assertIn("--create-target", command)
             self.assertEqual(command[-1], "--write")
 
+    def test_invalid_jobs_fail_before_running(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for change in (dict(source_notebook=None), dict(target_notebook=' '),
+                           dict(create_target='false'), dict(sync_settle='nan'),
+                           dict(ready_timeout='inf'), dict(ready_timeout=None)):
+                job = {'source_notebook': '本地', **change}
+                with self.subTest(job=job), self.assertRaises(BatchPlanError):
+                    load_plan(self.write_plan(Path(directory), [job]))
+
     def test_failure_retries_and_progress_is_persisted(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

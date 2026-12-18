@@ -16,10 +16,14 @@ dependencies = [
 # console_scripts 入口：库代码在 src/tocgen/，命令统一 toc-* 前缀。
 # 所有命令都应在项目根目录下运行（数据目录 books-todo/done/work 相对 CWD 解析）。
 [project.scripts]
+toc-ocr-batch = "tocgen.cli.ocr_batch:main"
+toc-catalog = "tocgen.cli.catalog:main"
+toc-library-serve = "tocgen.cli.library_serve:main"
 toc-claude            = "tocgen.cli.claude_toc:main"       # Pipeline 1：渲染目录页 / 写书签（Claude 看图，无 API）
 toc-init              = "tocgen.cli.init:main"             # 初始化 Excel 配置
 toc-split             = "tocgen.cli.split:main"            # Pipeline 2 单本
 toc-split-all         = "tocgen.cli.split_all:main"        # Pipeline 2 批量
+toc-archive           = "tocgen.cli.archive:main"          # 物理归档 / 恢复书籍
 toc-boundaries        = "tocgen.cli.boundaries:main"       # Pipeline 2 辅助：渲染拆分边界页供判读 fresh/shared
 toc-onenote-sections  = "tocgen.cli.onenote_sections:main" # Pipeline 2.5 建分区组+空分区（支持 --local-path 本地笔记本）
 toc-onenote-clear     = "tocgen.cli.onenote_clear:main"    # Pipeline 3 前：清空分区所有页（重打印前用，进回收站可恢复）

@@ -23,6 +23,7 @@
 流水线的原子单位始终是**一个 PDF**（主书与答案册是两本独立的书），文件夹只作组织层。
 """
 
+import ntpath
 import os
 from pathlib import Path
 import tomllib
@@ -54,6 +55,34 @@ def books_work() -> Path:
     return BOOKS_WORK
 
 
+def book_catalog_path() -> Path:
+    return books_work() / "book_catalog.json"
+
+
+def onenote_bindings_path() -> Path:
+    return books_work() / "onenote_bindings.json"
+
+
+def onenote_blocks_dir() -> Path:
+    return data_dir() / "onenote-blocks"
+
+
+def block_cache_dir() -> Path:
+    return data_dir() / ".block-cache"
+
+
+def books_archive() -> Path:
+    return BOOKS_ARCHIVE
+
+
+def archive_pdf(book: str) -> Path:
+    return BOOKS_ARCHIVE / "pdf" / f"{checked_stem(book)}.pdf"
+
+
+def archive_work(book: str) -> Path:
+    return BOOKS_ARCHIVE / "work" / checked_stem(book)
+
+
 def books_config_path() -> Path:
     # 动态读 BOOKS_WORK，兼容直接 monkeypatch 三棵树根目录的调用方。
     return BOOKS_WORK / "books_config.xlsx"
@@ -72,9 +101,19 @@ def ocr_root() -> Path | None:
     return Path(value) if value is not None else None
 
 
+def ocr_vl_dir() -> Path:
+    """Isolated OCR artifacts; deliberately independent of data_dir()."""
+    value = os.environ.get('TOCGEN_OCR_VL_DIR')
+    return Path(value) if value else (ocr_root() or Path('D:/scanbook-data')) / 'paddleocr-vl-latest'
+
+
+def ocr_db_path() -> Path:
+    return ocr_vl_dir() / 'expert_library.db'
+
+
 def set_data_dir(path: str | Path | None) -> Path:
     """显式设置数据根；None 清除覆盖，回到环境变量 > TOML > 当前目录。"""
-    global _DATA_DIR, BOOKS_TODO, BOOKS_DONE, BOOKS_WORK
+    global _DATA_DIR, BOOKS_TODO, BOOKS_DONE, BOOKS_WORK, BOOKS_ARCHIVE
     global BOOKS_CONFIG_PATH, SPLIT_CONFIG_PATH
     if path is None:
         path = os.environ.get("TOCGEN_DATA_DIR") or _load_config().get("data_dir", ".")
@@ -82,6 +121,7 @@ def set_data_dir(path: str | Path | None) -> Path:
     BOOKS_TODO = _DATA_DIR / "books-todo"
     BOOKS_DONE = _DATA_DIR / "books-done"
     BOOKS_WORK = _DATA_DIR / "books-work"
+    BOOKS_ARCHIVE = _DATA_DIR / "books-archive"
     BOOKS_CONFIG_PATH = books_config_path()
     SPLIT_CONFIG_PATH = split_config_path()
     return _DATA_DIR
@@ -102,6 +142,27 @@ def stem(book: str) -> str:
     return s[:-4] if s.lower().endswith(".pdf") else s
 
 
+def checked_stem(book: str) -> str:
+    """文件操作前校验原始路径及去扩展名后的每段，拒绝 Windows 设备名和路径别名。"""
+    if not isinstance(book, str):
+        raise ValueError("非法书名")
+    raw = book.replace("\\", "/")
+    key = stem(raw)
+    if (":" in raw or raw.startswith("/") or raw.endswith("/") or key.lower().endswith(".pdf")
+            or any(not part or part.endswith((" ", ".")) or ntpath.isreserved(part)
+                   for part in key.split("/"))):
+        raise ValueError(f"非法书名：{book!r}")
+    return key
+
+
+def within(path: Path, root: Path) -> Path:
+    """检查实际目标（包括符号链接和 Windows 目录联接），返回原路径以保留相对路径约定。"""
+    target, base = path.resolve(), root.resolve()
+    if target == base or not target.is_relative_to(base):
+        raise ValueError(f"路径超出书籍目录：{path}")
+    return path
+
+
 def book_key(book: str) -> str:
     """registry 的主键：始终带 .pdf 后缀。"""
     return f"{stem(book)}.pdf"
@@ -117,20 +178,24 @@ def display_name(book: str) -> str:
 
 
 def work_dir(book: str) -> Path:
-    return BOOKS_WORK / stem(book)
+    return BOOKS_WORK / checked_stem(book)
 
 
 def pages_dir(book: str) -> Path:
-    return work_dir(book) / "pages"
+    return within(work_dir(book) / "pages", BOOKS_WORK)
 
 
 def toc_parsed_path(book: str) -> Path:
-    return work_dir(book) / "toc_parsed.txt"
+    return within(work_dir(book) / "toc_parsed.txt", BOOKS_WORK)
+
+
+def split_plan_path(book: str) -> Path:
+    return within(work_dir(book) / "toc_plan.json", BOOKS_WORK)
 
 
 def boundary_overlap_path(book: str) -> Path:
     """边界重叠 sidecar：标记「首页被上一节占顶」的边界条目（详见 boundary.py / split.py）。"""
-    return work_dir(book) / "boundary_overlap.txt"
+    return within(work_dir(book) / "boundary_overlap.txt", BOOKS_WORK)
 
 
 def boundary_mask_path(book: str) -> Path:
@@ -139,31 +204,31 @@ def boundary_mask_path(book: str) -> Path:
     每行 `印刷页|标题|起始线y比例`；拆分时对边界页两侧互补盖白，
     保证每段内容在所有拆分文件里只出现一次。
     """
-    return work_dir(book) / "boundary_mask.txt"
+    return within(work_dir(book) / "boundary_mask.txt", BOOKS_WORK)
 
 
 def boundaries_dir(book: str) -> Path:
     """toc-boundaries 渲染的边界页裁剪 / montage 输出目录。"""
-    return work_dir(book) / "boundaries"
+    return within(work_dir(book) / "boundaries", BOOKS_WORK)
 
 
 def split_root(book: str) -> Path:
     """拆分输出根目录：books-done/{书}_拆分/（书含路径时同层镜像）。"""
-    return BOOKS_DONE / f"{stem(book)}{SPLIT_SUFFIX}"
+    return within(BOOKS_DONE / f"{checked_stem(book)}{SPLIT_SUFFIX}", BOOKS_DONE)
 
 
 def done_pdf(book: str) -> Path:
     """带书签成品 PDF 的目标路径（写入前需 mkdir(parents=True) 其父目录）。"""
-    return BOOKS_DONE / f"{stem(book)}.pdf"
+    return within(BOOKS_DONE / f"{checked_stem(book)}.pdf", BOOKS_DONE)
 
 
 def source_pdf(book: str) -> Path:
     """源 PDF：优先 books-done/（带书签版），回退 books-todo/（原始版）。"""
-    s = stem(book)
+    s = checked_stem(book)
     for d in (BOOKS_DONE, BOOKS_TODO):
         p = d / f"{s}.pdf"
-        if p.exists():
-            return p
+        if p.is_file():
+            return within(p, d)
     raise FileNotFoundError(
         f"在 books-done/ 和 books-todo/ 中均未找到：{s}.pdf")
 
@@ -173,11 +238,11 @@ def source_pdf_todo_first(book: str) -> Path:
 
     Pipeline 1（Claude 看图渲染目录）时用——希望读未加书签的原始 PDF。
     """
-    s = stem(book)
+    s = checked_stem(book)
     for d in (BOOKS_TODO, BOOKS_DONE):
         p = d / f"{s}.pdf"
-        if p.exists():
-            return p
+        if p.is_file():
+            return within(p, d)
     raise FileNotFoundError(
         f"在 books-todo/ 和 books-done/ 中均未找到：{s}.pdf")
 
@@ -194,20 +259,27 @@ def iter_book_pdfs(root: Path) -> list[str]:
     if not root.exists():
         return []
     keys = []
-    for p in root.rglob("*.pdf"):
-        rel = p.relative_to(root)
-        if not _is_split_output(rel):
-            keys.append(rel.as_posix()[:-4])
+    for folder, dirs, files in root.walk():
+        # 在遍历前剪枝，避免扫描整棵拆分产物目录。
+        dirs[:] = [d for d in dirs if not d.endswith(SPLIT_SUFFIX) and not (folder / d).is_junction()]
+        for name in files:
+            if name.lower().endswith(".pdf") and (folder / name).is_file():
+                keys.append((folder / name).relative_to(root).as_posix()[:-4])
     return sorted(keys)
 
 
 def iter_work_books(root: Path | None = None) -> list[str]:
-    """递归列出 books-work/ 下已有 toc_parsed.txt 的书 key。已排序。"""
+    """递归列出 books-work/ 下已有 toc_parsed.txt 的书 key，跳过 backups/ 备份目录。已排序。"""
     root = root or BOOKS_WORK
     if not root.exists():
         return []
-    return sorted(p.parent.relative_to(root).as_posix()
-                  for p in root.rglob("toc_parsed.txt"))
+    keys = []
+    for folder, dirs, files in root.walk():
+        dirs[:] = [d for d in dirs if not (folder == root and d.lower() == "backups")
+                   and not (folder / d).is_junction()]
+        if folder != root and any(f.lower() == "toc_parsed.txt" for f in files):
+            keys.append(folder.relative_to(root).as_posix())
+    return sorted(keys)
 
 
 def iter_split_roots(root: Path | None = None) -> list[Path]:
@@ -222,7 +294,7 @@ def iter_split_roots(root: Path | None = None) -> list[Path]:
 
     def walk(d: Path):
         for child in sorted(d.iterdir()):
-            if not child.is_dir():
+            if child.is_symlink() or child.is_junction() or not child.is_dir():
                 continue
             if child.name.endswith(SPLIT_SUFFIX):
                 found.append(child)

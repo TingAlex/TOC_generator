@@ -18,7 +18,7 @@ import unicodedata
 
 import fitz
 
-from . import boundary, paths, registry, toc
+from . import boundary, paths, registry, split_plan, toc
 from .split import MaskSpec, _mask_boundary_page, load_boundary_mask, load_boundary_overlap
 
 BLANK_MIN_FRAC = 0.006
@@ -547,8 +547,7 @@ def _read_json(path: Path) -> dict:
 
 
 def _write_json(path: Path, payload: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _atomic_write(path, json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2) + "\n")
 
 
 def _raw(path: Path) -> dict | None:
@@ -625,34 +624,43 @@ def _worker_batch(jobs: list[dict]) -> None:
 
 def _prepare(book: str, level: int, offset: int | None, force: bool, *,
              skip_same_page_parent: bool = True) -> dict:
-    book = paths.stem(book)
+    book = paths.checked_stem(book)
     overlap = load_boundary_overlap(book)
     ctx = {"book": book, "items": [], "jobs": [], "layouts": {}}
     if not overlap and not paths.toc_parsed_path(book).exists():
         return ctx
-    entries = toc.load_file(paths.toc_parsed_path(book))
-    filtered = [e for e in entries if e["level"] <= level]
+    filtered, from_plan = split_plan.effective_entries(
+        book, level=level, skip_same_page_parent=skip_same_page_parent)
+    effective_skip = False if from_plan else skip_same_page_parent
+    if not filtered and not overlap:
+        return ctx
     if not filtered:
         raise ValueError(f"toc_parsed.txt 中没有第 {level} 层及以上条目")
     toc.check_nondecreasing(filtered)
-    emitted = boundary._emitted_entries(filtered, skip_same_page_parent=skip_same_page_parent)
+    emitted = boundary._emitted_entries(filtered, skip_same_page_parent=effective_skip)
     if not overlap and not any(a[0]["page"] == b[0]["page"] for a, b in zip(emitted, emitted[1:])):
         return ctx
     if offset is None:
         offset = registry.load().get(paths.book_key(book), {}).get("offset", 0) or 0
     pdf = paths.source_pdf(book)
-    ctx.update(pdf=str(pdf.resolve()), offset=offset)
+    stat = pdf.stat()
+    revision = [str(pdf.resolve()), stat.st_mtime_ns, stat.st_size]
+    ctx.update(pdf=revision[0], offset=offset, revision=revision)
     with fitz.open(pdf) as doc:
         ctx["items"] = boundary.compute_mask_boundaries(
-            filtered, offset, len(doc), overlap, skip_same_page_parent=skip_same_page_parent)
+            filtered, offset, len(doc), overlap, skip_same_page_parent=effective_skip)
         for pnum in dict.fromkeys(b["pdf_page"] for b in ctx["items"]):
             cache = paths.boundaries_dir(book) / "layout" / f"p{pnum:04d}.json"
             if cache.exists() and not force:
                 payload = _read_json(cache)
-                ctx["layouts"][pnum] = (payload, "cache")
-                continue
+                # 旧缓存没有版本字段，保留兼容性。新记录按实际源 PDF 版本失效。
+                if (payload.get("pdf_page", pnum) == pnum and payload.get("source_revision", revision) == revision
+                        and isinstance(payload.get("boxes"), list)):
+                    ctx["layouts"][pnum] = (payload, "cache")
+                    continue
             payload, blocks = _precomputed(book, pnum)
             if payload is not None:
+                payload["source_revision"] = revision
                 _write_json(cache, payload)
                 ctx["layouts"][pnum] = (payload, "precomputed")
             else:
@@ -715,7 +723,7 @@ def _preview(page: fitz.Page, spec: MaskSpec, geo: dict, out: Path) -> None:
 _MASK_HEADER = "# 印刷页|标题|切线|正文上沿|正文下沿 或 印刷页|标题|rects|PDF1矩形|PDF2矩形"
 
 
-def _preserved_mask_lines(book: str) -> tuple[list[str], dict[tuple[int, str], str | None]]:
+def _preserved_mask_lines(book: str, *, protect_all: bool = False) -> tuple[list[str], dict[tuple[int, str], str | None]]:
     state_path = paths.boundaries_dir(book) / "review_state.json"
     reviews = _read_json(state_path).get("items", []) if state_path.exists() else []
     protected = {(i["page"], i["title"]): i for i in reviews
@@ -724,7 +732,7 @@ def _preserved_mask_lines(book: str) -> tuple[list[str], dict[tuple[int, str], s
     mask = paths.boundary_mask_path(book)
     comments, existing = [], {}
     at_top = True
-    for raw in mask.read_text(encoding="utf-8").splitlines() if mask.exists() else []:
+    for raw in mask.read_text(encoding="utf-8-sig").splitlines() if mask.exists() else []:
         line = raw.strip()
         skipped = line.startswith("# skipped:")
         if at_top and line.startswith("# ") and not skipped and line != _MASK_HEADER:
@@ -742,6 +750,8 @@ def _preserved_mask_lines(book: str) -> tuple[list[str], dict[tuple[int, str], s
             protected.setdefault(key, {"skipped": True})
         elif key in masks:
             existing[key] = raw
+        if protect_all and key in existing:
+            protected.setdefault(key, {})
     preserved = {}
     for key, review in protected.items():
         line = existing.get(key)
@@ -773,16 +783,23 @@ def _finish(ctx: dict, preview: bool, *, preserve_reviewed: bool = True) -> dict
               "low_confidence": 0, "items": [], "previews": []}
     if not ctx["items"]:
         return report
-    comments, preserved = _preserved_mask_lines(book) if preserve_reviewed else ([], {})
+    # A completed book is frozen even for an explicit non-preserving auto run.
+    # New boundaries still receive automatic masks and appear for rechecking.
+    pages_state = paths.boundaries_dir(book) / "review_pages.json"
+    done = pages_state.exists() and _read_json(pages_state).get("book_status") == "done"
+    comments, preserved = (_preserved_mask_lines(book, protect_all=done)
+                           if preserve_reviewed or done else ([], {}))
     lines = [_MASK_HEADER, *comments]
     with fitz.open(ctx["pdf"]) as doc:
         for index, item in enumerate(ctx["items"], 1):
             pnum = item["pdf_page"]
             payload, source = ctx["layouts"][pnum]
-            if source == "paddle_worker":
+            if source == "paddle_worker" and "boxes" not in payload:
                 cached = _read_json(paths.boundaries_dir(book) / "layout" / f"p{pnum:04d}.json")
                 cached["structure"] = payload.get("structure", [])
+                cached["source_revision"] = ctx["revision"]
                 payload = cached
+                ctx["layouts"][pnum] = (cached, source)
                 _write_json(paths.boundaries_dir(book) / "layout" / f"p{pnum:04d}.json", payload)
             spec, geo = compute_mask(doc[pnum - 1], item.get("section_title", item["title"]),
                                      payload["boxes"], payload.get("structure"),
@@ -817,6 +834,11 @@ def _finish(ctx: dict, preview: bool, *, preserve_reviewed: bool = True) -> dict
     return report
 
 
+def _is_archived(book: str) -> bool:
+    state = paths.boundaries_dir(book) / "review_pages.json"
+    return state.exists() and _read_json(state).get("book_status") == "archived"
+
+
 def auto_mask_books(books: list[str], *, level: int = 3, offset: int | None = None,
                     force: bool = False, preview: bool = True,
                     skip_missing: bool = False, preserve_reviewed: bool = True,
@@ -825,13 +847,18 @@ def auto_mask_books(books: list[str], *, level: int = 3, offset: int | None = No
     skip_missing = skip_missing or len(books) > 1
     contexts = []
     for book in books:
+        if skip_missing and _is_archived(book):
+            print(f"警告：跳过 {book}（已归档）")
+            continue
         try:
             contexts.append(_prepare(book, level, offset, force, skip_same_page_parent=skip_same_page_parent))
         except FileNotFoundError as e:
             if not skip_missing:
                 raise
             print(f"警告：跳过 {book}（{e}）")
-    _worker_batch([job for ctx in contexts for job in ctx["jobs"]])
+    jobs = [job for ctx in contexts for job in ctx["jobs"]]
+    if jobs:
+        _worker_batch(jobs)
     reports = []
     for ctx in contexts:
         try:

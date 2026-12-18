@@ -64,7 +64,9 @@ def run_jobs(jobs: list[dict]) -> None:
             boxes = []
             for box in result.get("boxes", []):
                 coords = box.get("coordinate")
-                if coords is None or box.get("label") is None:
+                if coords is None or len(coords) != 4 or box.get("label") is None:
+                    continue
+                if not all(math.isfinite(float(v)) for v in coords) or not math.isfinite(float(box.get("score", 0))):
                     continue
                 bbox = [max(0.0, min(1.0, float(v) / scale))
                         for v, scale in zip(coords, (w, h, w, h))]
@@ -79,7 +81,10 @@ def run_jobs(jobs: list[dict]) -> None:
                        "model": "PP-DocLayout_plus-L", "boxes": boxes}
             out = Path(job["out_json"])
             out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            with tempfile.TemporaryDirectory(dir=out.parent) as staging:
+                staged = Path(staging) / out.name
+                staged.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+                staged.replace(out)
 
 
 def main() -> None:

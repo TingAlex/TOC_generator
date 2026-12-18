@@ -1,0 +1,156 @@
+import {computed,reactive,ref} from 'vue'
+import type {Geometry,PageItem,BookDetail,Selection} from '../lib/types'
+import {api} from '../lib/api'
+import {clamp,cloneData,applyAllNext,applyAllPrev,deleteSelectedFromGeometry,nonmonotone} from '../lib/geometry'
+import {history} from './history'
+import type {Books} from './useBooks'
+
+const filters={
+all:{label:'全部',match:(_p:PageItem)=>true},
+unconfirmed:{label:'未确认',match:(p:PageItem)=>!p.confirmed},
+noted:{label:'有备注',match:(p:PageItem)=>!!p.note},
+new:{label:'新增',match:(p:PageItem)=>p.is_new}
+}
+function pageState(p:PageItem){
+ return reactive({saved:0,revision:0,geometryRevision:0,queued:0,saving:0,error:'',confirmed:p.confirmed,pending:Promise.resolve()})
+}
+export function useMaskEditor(books:Books,invalidate:(book:string)=>void){
+const index=ref(0),filter=ref<keyof typeof filters>('all'),selected=ref<Selection|null>(null)
+const mode=ref<'frame'|'patch'|''>(''),dragging=ref(false),help=ref(false),adjacent=ref(false)
+const pages=computed(()=>books.detail?.pages??[])
+const page=computed<PageItem|undefined>(()=>pages.value[index.value])
+const counts=computed(()=>Object.entries(filters).map(([key,f])=>({key:key as keyof typeof filters,label:f.label,count:pages.value.filter(f.match).length})))
+const visible=computed(()=>pages.value.map((p,i)=>({p,i})).filter(({p})=>filters[filter.value].match(p)))
+const confirmed=computed(()=>pages.value.filter(p=>p.confirmed).length)
+const stacks=new Map<string,Map<number,ReturnType<typeof history<Geometry>>>>()
+function stack(p:PageItem){
+const name=books.active
+if(!stacks.has(name))stacks.set(name,new Map())
+const group=stacks.get(name)!
+if(!group.has(p.pdf_page))group.set(p.pdf_page,history<Geometry>())
+return group.get(p.pdf_page)!
+}
+const states=reactive(new Map<PageItem,ReturnType<typeof pageState>>())
+function state(p:PageItem){
+if(!states.has(p))states.set(p,pageState(p))
+return states.get(p)!
+}
+const saving=computed(()=>[...states.values()].some(s=>s.saving))
+const dirty=computed(()=>[...states.values()].some(s=>s.saved!==s.revision))
+const failed=computed(()=>[...states.entries()].find(([,s])=>s.error))
+const message=ref('就绪'),warning=ref(false)
+function notify(text:string,w=false){message.value=text;warning.value=w}
+const status=computed(()=>failed.value?'p'+failed.value[0].pdf_page+' 保存失败：'+failed.value[1].error+'（点击重试）':saving.value?'正在保存…':message.value)
+let timer:ReturnType<typeof setTimeout>,tail=Promise.resolve()
+function select(n:number){
+index.value=clamp(n,0,Math.max(0,pages.value.length-1))
+selected.value=null
+if(page.value&&nonmonotone(page.value.geometry))notify('归属顺序非递增（允许）',true)
+else notify(page.value?'点击切线或标签开始编辑':'就绪')
+}
+function load(d:BookDetail,n=0,rebuilt=false){
+if(rebuilt)stacks.delete(d.book)
+states.clear();books.detail=d;select(n)
+}
+function save(p=page.value,confirm=false):Promise<void>{
+if(!p)return Promise.resolve()
+if(p===page.value)clearTimeout(timer)
+const s=state(p)
+if(confirm&&!p.confirmed){p.confirmed=true;s.revision++}
+if(s.saved===s.revision||(s.saving&&s.queued===s.revision))return s.pending
+const rev=s.queued=s.revision
+// A note or confirmation alone must leave legacy skipped masks untouched.
+const payload={book:books.active,pdf_page:p.pdf_page,note:p.note,confirmed:p.confirmed,
+...(s.geometryRevision>s.saved?{geometry:cloneData(p.geometry)}:{})}
+s.saving++
+s.pending=tail.then(async()=>{
+try{
+const result=await api.savePage(payload)
+s.saved=rev;s.error='';s.confirmed=result.page.confirmed
+if(s.revision===rev){
+p.note=result.page.note;p.confirmed=result.page.confirmed
+if(page.value===p)notify('已保存'+(confirm?'并确认':'')+(nonmonotone(p.geometry)?' · 归属顺序非递增（允许）':''),nonmonotone(p.geometry))
+}
+invalidate(payload.book);books.update(result.book_summary)
+}catch(e){
+s.error=String(e)
+if(rev===s.revision)p.confirmed=s.geometryRevision>s.saved?false:s.confirmed
+throw e
+}finally{s.saving--}
+})
+tail=s.pending.catch(()=>{})
+return s.pending
+}
+async function flush(){
+clearTimeout(timer)
+const tasks=[...states.keys()].map(p=>save(p))
+const results=await Promise.allSettled(tasks)
+for(const r of results)if(r.status==='rejected')throw r.reason
+if(dirty.value)await flush()
+}
+function edited(p:PageItem,geometry=true){
+const s=state(p)
+s.revision++
+if(geometry){p.confirmed=false;s.geometryRevision=s.revision}
+const warn=nonmonotone(p.geometry)
+notify(warn?'归属顺序非递增（允许）':'正在等待保存…',warn)
+clearTimeout(timer);timer=setTimeout(()=>save(p).catch(()=>{}),400)
+}
+function note(value:string){const p=page.value;if(p&&p.note!==value){p.note=value;edited(p,false)}}
+function clearNote(){note('');void save().catch(()=>{});notify('已清空本页备注')}
+function commit(g:Geometry){
+const p=page.value
+if(!p||JSON.stringify(p.geometry)===JSON.stringify(g))return
+stack(p).record(p.geometry);p.geometry=g;edited(p)
+}
+function mutate(fn:(g:Geometry)=>void){
+if(!page.value||dragging.value)return
+const g=cloneData(page.value.geometry);fn(g);commit(g)
+}
+function undo(redo=false){
+const p=page.value;if(!p||dragging.value)return
+const g=stack(p).step(p.geometry,redo)
+if(g){p.geometry=g;selected.value=null;edited(p)}
+}
+function remove(line=selected.value){mutate(g=>deleteSelectedFromGeometry(g,line));selected.value=null}
+function whole(prev:boolean){
+const p=page.value
+if(!p||dragging.value||(prev?(!p.can_exclude_next||p.sections.length!==2):p.boundaries[0]?.same_page))return
+mutate(g=>prev?applyAllPrev(g):applyAllNext(g,p.sections.length));selected.value=null
+notify(prev?'已设为整页归 A（移出 B，B 从下一页开始），确认后生效':'已设为整页归 B（移出 A），确认后生效')
+}
+async function reset(){
+const p=page.value;if(!p)return
+await flush()
+const r=await api.resetPage(books.active,p.pdf_page)
+stack(p).record(p.geometry);Object.assign(p,r.page);states.delete(p)
+invalidate(books.active);selected.value=null;books.update(r.book_summary);notify('已恢复自动结果，备注保留')
+}
+function flipPage(n:number,confirm=false){
+if(!page.value||dragging.value)return
+void save(page.value,confirm).catch(()=>{})
+select(n)
+}
+function advance(){
+if(!page.value||dragging.value)return
+if(index.value+1<pages.value.length)return flipPage(index.value+1,true)
+const p=page.value
+void save(p,true).then(()=>{if(page.value===p&&p.confirmed)notify('本书所有审核页已浏览，可标记本书完成')}).catch(()=>{})
+}
+async function nextUnconfirmed(){
+await flush()
+const live=!['done','archived'].includes(books.detail?.status??'')
+const after=pages.value.findIndex((p,i)=>i>index.value&&!p.confirmed)
+if(live&&after>=0)return select(after)
+for(const b of books.unfinished()){
+const d=await api.book(b.book)
+const i=d.pages.findIndex(p=>!p.confirmed)
+if(i>=0&&!['done','archived'].includes(d.status))return load(d,i)
+}
+const first=pages.value.findIndex(p=>!p.confirmed)
+if(live&&first>=0)select(first)
+else notify('所有页面已确认')
+}
+function toggle(m:'frame'|'patch'|''){if(!dragging.value){mode.value=mode.value===m?'':m;selected.value=null}}
+return reactive({pages,page,index,filter,counts,visible,confirmed,selected,mode,dragging,adjacent,help,dirty,saving,failed,status,warning,notify,load,save,flush,note,clearNote,commit,mutate,undo,remove,whole,reset,flipPage,advance,nextUnconfirmed,toggle})
+}

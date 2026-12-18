@@ -18,7 +18,7 @@ class PathsConfigTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        names = ("_DATA_DIR", "BOOKS_TODO", "BOOKS_DONE", "BOOKS_WORK",
+        names = ("_DATA_DIR", "BOOKS_TODO", "BOOKS_DONE", "BOOKS_WORK", "BOOKS_ARCHIVE",
                  "BOOKS_CONFIG_PATH", "SPLIT_CONFIG_PATH")
         globals_patch = patch.multiple(paths, **{name: getattr(paths, name) for name in names})
         globals_patch.start()
@@ -42,6 +42,7 @@ class PathsConfigTests(unittest.TestCase):
             (paths.books_todo, "BOOKS_TODO", "books-todo"),
             (paths.books_done, "BOOKS_DONE", "books-done"),
             (paths.books_work, "BOOKS_WORK", "books-work"),
+            (paths.books_archive, "BOOKS_ARCHIVE", "books-archive"),
             (paths.books_config_path, "BOOKS_CONFIG_PATH", "books-work/books_config.xlsx"),
             (paths.split_config_path, "SPLIT_CONFIG_PATH", "books-work/split_config.xlsx"),
         ):
@@ -153,6 +154,66 @@ class PathsConfigTests(unittest.TestCase):
         done.touch()
         todo.unlink()
         self.assertEqual(paths.source_pdf_todo_first("系列/册"), done)
+
+    def test_windows_names_and_normalization_cannot_escape_roots(self):
+        from tocgen import catalog, split_plan
+        for bad in ('a/...pdf', 'a/.pdf', 'a/. .pdf', 'a/.. /b', 'a/CON.txt', 'x:n',
+                    'a/b.pdf.pdf', 'NUL', 'C:book', 'a//b', '../a', '/abs'):
+            with self.subTest(bad=bad):
+                for operation in (catalog.validate_key, paths.source_pdf, split_plan.reset_plan):
+                    with self.assertRaises(ValueError):
+                        operation(bad)
+        self.assertEqual(paths.checked_stem(r"系列\分册.PDF"), "系列/分册")
+        source = paths.books_todo() / '正常.pdf'
+        source.parent.mkdir(parents=True)
+        source.touch()
+        resolve = Path.resolve
+        with patch.object(Path, 'resolve', lambda p: self.root / 'outside' if p == source else resolve(p)):
+            with self.assertRaises(ValueError):
+                paths.source_pdf('正常')
+
+    def test_discovery_prunes_backups_and_split_trees(self):
+        for key in ('系列/册', 'Backups/旧书'):
+            paths.work_dir(key).mkdir(parents=True)
+            paths.toc_parsed_path(key).touch()
+        paths.books_done().mkdir(parents=True)
+        (paths.books_done() / '书.PDF').touch()
+        paths.split_root('书').mkdir()
+        (paths.split_root('书') / '01.pdf').touch()
+        self.assertEqual(paths.iter_work_books(), ['系列/册'])
+        self.assertEqual(paths.iter_book_pdfs(paths.books_done()), ['书'])
+
+    def test_excel_boolean_duplicate_and_lock(self):
+        self.assertEqual(bookconfig.init_books_config(['甲', '甲.pdf']), 1)
+        registry.save({'甲.pdf': {'rendered': 'False', 'toc_parsed': '是'}})
+        state = registry.load()['甲.pdf']
+        self.assertNotIn('rendered', state)
+        self.assertTrue(state['toc_parsed'])
+        config = paths.books_config_path()
+        before = config.read_bytes()
+        with patch.object(bookconfig.os, 'replace', side_effect=PermissionError('locked')):
+            with self.assertRaises(PermissionError):
+                registry.save({'甲.pdf': {'offset': 7}})
+        self.assertEqual(config.read_bytes(), before)
+        self.assertEqual(list(config.parent.iterdir()), [config])
+
+    def test_failed_batch_save_and_zero_files_stay_pending(self):
+        from types import SimpleNamespace
+        from tocgen.cli import split_all
+        bookconfig.init_books_config(['甲', '乙', '丙'])
+        wb, books, cols = bookconfig.read_books_config()
+        self.addCleanup(wb.close)
+        def store(workbook, path):
+            if workbook.active.cell(3, cols['拆分完成']).value:
+                raise PermissionError('locked')
+            bookconfig.save_workbook(workbook, path)
+        with patch.object(split_all, 'run_split', side_effect=[1, 0, 1]), \
+                patch.object(split_all, 'save_workbook', side_effect=store):
+            split_all._run_batch(SimpleNamespace(book=None, dry_run=False),
+                                 bookconfig.read_split_config(), wb, books, cols)
+        saved, books, _ = bookconfig.read_books_config()
+        self.addCleanup(saved.close)
+        self.assertEqual([b['拆分完成'] for b in books], [False, False, True])
 
     def test_split_setting_supports_missing_blank_and_boolean_columns(self):
         self.assertTrue(bookconfig.read_split_config()["skip_same_page_parent"])

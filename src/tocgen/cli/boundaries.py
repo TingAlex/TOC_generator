@@ -77,13 +77,14 @@ def main() -> None:
         if bool(args.book_name) == args.all:
             parser.error("auto-mask 必须提供 book_name 或 --all，且两者不能同时提供")
         from ..mask_auto import auto_mask_books
-        from ..split import load_boundary_overlap
         try:
-            books = ([b for b in paths.iter_work_books() if load_boundary_overlap(b)]
-                     if args.all else [paths.resolve_book(args.book_name)])
+            # 同页多个起点也要遮罩，即使没有跨页 overlap 记录。
+            books = paths.iter_work_books() if args.all else [paths.resolve_book(args.book_name)]
             reports = auto_mask_books(books, level=args.level, offset=args.offset,
                                       force=args.force, preview=not args.no_preview,
                                       skip_missing=args.all)
+            if args.all:
+                reports = [report for report in reports if report["shared"]]
             for report in reports:
                 print(f"{report['book']}：shared={report['shared']}，生成={report['generated']}，"
                       f"low_confidence={report['low_confidence']}")

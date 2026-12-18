@@ -18,7 +18,7 @@ def load_file(path: Path, *, warn=print) -> list[dict]:
     warn 可传 None 静默。
     """
     entries: list[dict] = []
-    for line_no, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for line_no, raw in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
         line = raw.strip()
         if not line:
             continue

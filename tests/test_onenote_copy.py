@@ -1,5 +1,11 @@
 import base64
 import unittest
+from pathlib import Path
+import tempfile
+from unittest.mock import Mock, patch
+
+from tocgen.onenote import common
+from tocgen.onenote.client import OneNoteClient
 
 from tocgen.onenote.client import ONE_NS, Page, Section
 from tocgen.onenote.copy import (
@@ -50,6 +56,64 @@ class PageSignatureTests(unittest.TestCase):
         changed = page_signature(page_xml("changed", data=b"different"))
         with self.assertRaises(CopyValidationError):
             assert_pages_equal(source, changed)
+
+
+    def test_validate_each_xps_and_reject_nonfinite_geometry(self):
+        xml = page_xml('source').replace('</one:XPSFile>', '<one:CallbackID/></one:XPSFile><one:XPSFile/>')
+        for sample in (xml, page_xml('source', x='inf')):
+            with self.assertRaises(CopyValidationError):
+                page_signature(sample)
+
+    def test_protect_ink_and_mixed_attachments(self):
+        client = OneNoteClient.__new__(OneNoteClient)
+        client._app = Mock()
+        def content(body):
+            client._app.GetPageContent.return_value = f'<one:Page xmlns:one="{ONE_NS}">{body}</one:Page>'
+        page = Page('a', '无标题页')
+        content('')
+        self.assertTrue(client.is_blank_placeholder(page))
+        attachment = '<one:InsertedFile preferredName="a.pdf"/>'
+        for other in ('<one:InkDrawing/>', '<one:T>手写备注</one:T>', '<one:InsertedFile preferredName="b.zip"/>'):
+            content(other)
+            self.assertFalse(client.is_blank_placeholder(page))
+            content(f'<one:OE objectID="mixed">{attachment}{other}</one:OE>')
+            self.assertEqual(client.list_inserted_files('a'), [])
+        content(f'<one:OE objectID="only">{attachment}</one:OE>')
+        self.assertEqual(client.list_inserted_files('a')[0].object_id, 'only')
+
+    def test_duplicate_sections_fail_instead_of_overwriting(self):
+        sections = [Section('a', '01'), Section('b', '1')]
+        with self.assertRaises(ValueError):
+            common.unique_sections(sections, lambda sec: common.section_number(sec.name, ''))
+
+    def test_dedupe_preflights_every_pair_before_deletion(self):
+        from tocgen.cli.onenote_titles import process_section
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name in ('1.pdf', '2.pdf'):
+                (folder / name).touch()
+            section = Section('s', '01', [Page(str(i), '第一页') for i in range(4)])
+            for last in (page_xml('3', data=b'other'),
+                         page_xml('3').replace('</one:Page>', '<one:InkDrawing/></one:Page>'),
+                         page_xml('3')):
+                client = Mock()
+                client.is_blank_placeholder.return_value = False
+                client.get_page_content.side_effect = lambda key, _: last if key == '3' else page_xml(key)
+                result = process_section(client, section, folder, False, True, True)
+                if last == page_xml('3'):
+                    self.assertEqual(result['deleted'], 2)
+                    self.assertEqual(client.delete_page.call_count, 2)
+                else:
+                    self.assertEqual(result['error'], 1)
+                    client.delete_page.assert_not_called()
+
+    def test_numeric_slices_follow_document_order(self):
+        with tempfile.TemporaryDirectory() as folder:
+            names = ['001-章节_1', '001-章节_2', '001-章节_10', '002-其他']
+            for name in names:
+                (Path(folder) / (name + '.pdf')).touch()
+            self.assertEqual(common.expected_titles(Path(folder)), names)
+            self.assertIsNone(common.section_number('新分区²', '新分区'))
 
 
 class FakeClient:
@@ -108,6 +172,17 @@ class NativeLinearCopyTests(unittest.TestCase):
              ("sync", "notebook-id"),
              ("sync", "notebook-id")],
         )
+        self.assertEqual(client.deleted, [])
+
+    def test_unrelated_new_page_is_never_recycled(self):
+        client = FakeClient()
+        def other(*args):
+            client.destination_pages = [Page('other', '另一份笔记')]
+        with patch('tocgen.onenote.native_copy.time.sleep'), \
+                patch('tocgen.onenote.native_copy.time.monotonic', side_effect=[0, 0, 2]), \
+                self.assertRaises(CopyValidationError):
+            copy_native_page(client, Page('source', '第一页'), Section('section', '01'),
+                             'id', '目标', ready_timeout=1, copy_action=other)
         self.assertEqual(client.deleted, [])
 
     def test_raster_result_is_recycled(self):

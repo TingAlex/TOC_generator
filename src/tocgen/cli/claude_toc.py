@@ -23,7 +23,7 @@ def _load_state(book: str) -> tuple[dict, dict]:
 
 
 def cmd_render(args: argparse.Namespace) -> None:
-    book = paths.stem(args.book)
+    book = paths.checked_stem(args.book)
     try:
         pdf = paths.source_pdf_todo_first(book)
     except FileNotFoundError as e:
@@ -55,7 +55,7 @@ def cmd_render(args: argparse.Namespace) -> None:
 
 
 def cmd_bookmarks(args: argparse.Namespace) -> None:
-    book = paths.stem(args.book)
+    book = paths.checked_stem(args.book)
     try:
         pdf = paths.source_pdf_todo_first(book)
     except FileNotFoundError as e:

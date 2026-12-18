@@ -109,6 +109,17 @@ def _flatten_groups(groups: list[SectionGroup]) -> list[Section]:
     return out
 
 
+def _has_page_content(root) -> bool:
+    """无标题页也可能只有手写、附件或打印源；这些页面不能当空白占位页删除。"""
+    for node in root.iter():
+        tag = node.tag.rsplit("}", 1)[-1]
+        if tag in {"Image", "InkDrawing", "InkWord", "InsertedFile", "XPSFile", "MediaFile", "Table"}:
+            return True
+        if tag == "T" and (node.text or "").strip():
+            return True
+    return False
+
+
 class OneNoteClient:
     def __init__(self):
         import comtypes.client
@@ -255,12 +266,7 @@ class OneNoteClient:
             return False
         xml = self._app.GetPageContent(page.id, PI_BASIC, XS_2013)
         root = ET.fromstring(xml)
-        if root.find(f".//{{{ONE_NS}}}Image") is not None:
-            return False
-        for t in root.iter(f"{{{ONE_NS}}}T"):
-            if (t.text or "").strip():
-                return False
-        return True
+        return not _has_page_content(root)
 
     # ── 嵌入附件：列出 / 删除 ────────────────────────────────────────────
     def list_inserted_files(self, page_id: str,
@@ -299,9 +305,12 @@ class OneNoteClient:
                 node = parent.get(node)
             if obj_id is None:
                 continue  # 没有可删除的对象 ID，跳过
-            # 安全护栏：删除目标子树内若含图片则放弃（不误删打印页）
-            if node.find(f".//{{{ONE_NS}}}Image") is not None:
-                continue
+            # 删除的是整个对象。仅接受本附件或其独占的 OE，不能连带删除手写和其他文件。
+            if node is not f:
+                if node.tag != f"{{{ONE_NS}}}OE":
+                    continue
+                if any(_has_page_content(child) for child in node if child is not f):
+                    continue
             results.append(InsertedFile(object_id=obj_id, name=name, path_source=src))
         return results
 

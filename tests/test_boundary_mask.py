@@ -262,6 +262,14 @@ class BoundaryMaskTests(unittest.TestCase):
             self.assertEqual(_sample(doc[0], fy=0.75), WHITE)
             self.assertNotEqual(_sample(doc[0], fy=0.25), WHITE)
 
+    def test_run_split_custom_out_root_leaves_default_dir_untouched(self):
+        custom_dir = Path(self.tmp.name) / "usb_drive" / "custom_split"
+        n = split.run_split(self.book, level=1, offset=0, out_root=custom_dir)
+        self.assertEqual(n, 2)
+        self.assertFalse(paths.split_root(self.book).exists())
+        files = {p.name for p in custom_dir.rglob("*.pdf")}
+        self.assertEqual(files, {"001-Ch1.pdf", "002-Ch2.pdf"})
+
 
 if __name__ == "__main__":
     unittest.main()

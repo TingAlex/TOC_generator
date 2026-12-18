@@ -181,15 +181,17 @@ def copy_native_page(
         while time.monotonic() < deadline:
             pages = client.list_section_pages(destination_section.id)
             created = [page for page in pages if page.id not in before]
+            new_page = None  # 同步期间其他人新增的页面不得作为回收目标
             if len(created) > 1:
                 raise CopyValidationError(
                     f"一次原生复制产生了 {len(created)} 个新页，无法安全判定。")
             if len(created) == 1:
-                new_page = created[0]
+                candidate = created[0]
                 try:
-                    if new_page.name != source_page.name:
+                    if candidate.name != source_page.name:
                         raise CopyValidationError(
-                            f"标题不一致：{source_page.name!r} != {new_page.name!r}。")
+                            f"标题不一致：{source_page.name!r} != {candidate.name!r}。")
+                    new_page = candidate
                     actual = page_signature(
                         client.get_page_content(new_page.id, PI_ALL))
                     assert_pages_equal(expected, actual)

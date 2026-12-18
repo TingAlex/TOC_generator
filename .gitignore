@@ -5,10 +5,16 @@
 books-todo/
 books-done/
 books-work/
+books-archive/
+.block-cache/
+onenote-blocks/
+ocr-vl/
 
 # ── 调试文件 ──────────────────────────────────────────────────────────
 debug_last_response.txt
 .runtime/
+.pytest_cache/
+tmp/
 
 # ── Python ────────────────────────────────────────────────────────────
 __pycache__/
@@ -20,6 +26,8 @@ wheels/
 
 # ── 虚拟环境 ──────────────────────────────────────────────────────────
 .venv/
+.venv-library/
+.uv-cache/
 
 # ── AI 工具配置 ───────────────────────────────────────────────────────
 # 忽略本地设置（含机器相关权限），但 skills 入库以便跨机器复用
@@ -29,3 +37,9 @@ wheels/
 
 # 本机数据根与运行时配置
 .tocgen.toml
+
+# Vue workbench
+frontend/node_modules/
+frontend/.vite/
+frontend/coverage/
+frontend/*.tsbuildinfo

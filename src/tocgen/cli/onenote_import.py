@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 from ..onenote.client import OneNoteClient, Section
-from ..onenote.common import DEFAULT_NOTEBOOK, section_number, sorted_pdfs, resolve_scope
+from ..onenote.common import DEFAULT_NOTEBOOK, unique_sections, section_number, sorted_pdfs, resolve_scope
 from ..onenote.printer import find_sumatra, print_pdf, DESKTOP_PRINTER
 from ..onenote.fix import fix_relaunch
 
@@ -160,11 +160,10 @@ def main() -> None:
     if sumatra:
         print(f"打印引擎：{sumatra}")
 
-    sec_by_num = {}
-    for sec in scope_sections:
-        num = section_number(sec.name, args.section_prefix)
-        if num is not None:
-            sec_by_num[num] = sec
+    try:
+        sec_by_num = unique_sections(scope_sections, lambda s: section_number(s.name, args.section_prefix))
+    except ValueError as exc:
+        parser.error(str(exc))
     if not sec_by_num:
         print(f"未找到以「{args.section_prefix}」开头的分区。")
         return

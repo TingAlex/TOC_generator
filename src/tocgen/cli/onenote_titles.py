@@ -13,8 +13,9 @@
 import argparse
 from pathlib import Path
 
+from ..onenote.copy import CopyValidationError, verify_duplicate_printout
 from ..onenote.client import OneNoteClient, Section
-from ..onenote.common import DEFAULT_NOTEBOOK, section_number, expected_titles, resolve_scope
+from ..onenote.common import DEFAULT_NOTEBOOK, unique_sections, section_number, expected_titles, resolve_scope
 
 DEFAULT_SECTION_PREFIX = "新分区"
 
@@ -72,9 +73,16 @@ def process_section(client: OneNoteClient, sec: Section, folder: Path,
 
     expected = expected_titles(folder)
 
-    # 2) 去重：页数正好是文件数 2 倍 → 误打印两遍，删后一份
+    # 2) 页数翻倍时，整批验证通过才能移除后一份。
     if dedupe and expected and len(pages) == 2 * len(expected):
         dup = pages[len(expected):]
+        try:
+            for first, second in zip(pages[:len(expected)], dup):
+                verify_duplicate_printout(client, first, second)
+        except CopyValidationError as exc:
+            print(f"    ⚠ 无法确认重复，保留本分区所有候选页：{exc}")
+            stats["error"] = 1
+            return stats
         if write:
             for pg in dup:
                 client.delete_page(pg.id)
@@ -151,11 +159,10 @@ def main() -> None:
     print(f"笔记本：{nb.name}　范围：{scope_desc}　模式：{mode}　"
           f"删占位页：{'是' if args.delete_placeholders else '否'}")
 
-    sec_by_num = {}
-    for sec in scope_sections:
-        num = section_number(sec.name, args.section_prefix)
-        if num is not None:
-            sec_by_num[num] = sec
+    try:
+        sec_by_num = unique_sections(scope_sections, lambda s: section_number(s.name, args.section_prefix))
+    except ValueError as exc:
+        parser.error(str(exc))
     if not sec_by_num:
         print(f"未找到以「{args.section_prefix}」开头的分区。")
         return

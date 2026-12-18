@@ -51,7 +51,10 @@ def _required_float(element: ET.Element | None, attribute: str,
     if element is None or element.get(attribute) is None:
         raise CopyValidationError(f"图片缺少 {context}.{attribute}，无法校验无损复制。")
     try:
-        return float(element.get(attribute, ""))
+        value = float(element.get(attribute, ""))
+        if not math.isfinite(value):
+            raise ValueError("坐标或尺寸不是有限数")
+        return value
     except ValueError as exc:
         raise CopyValidationError(
             f"图片的 {context}.{attribute} 不是数字：{element.get(attribute)!r}") from exc
@@ -59,7 +62,10 @@ def _required_float(element: ET.Element | None, attribute: str,
 
 def image_signatures(page_xml: str) -> tuple[ImageSignature, ...]:
     """提取页内全部图片的内容哈希、格式、位置和尺寸（保持 XML 顺序）。"""
-    root = ET.fromstring(page_xml)
+    return _image_signatures(ET.fromstring(page_xml))
+
+
+def _image_signatures(root: ET.Element) -> tuple[ImageSignature, ...]:
     signatures: list[ImageSignature] = []
     for image in root.iter(f"{{{ONE_NS}}}Image"):
         data = image.find(f"{{{ONE_NS}}}Data")
@@ -90,19 +96,34 @@ def page_signature(page_xml: str) -> PageSignature:
     root = ET.fromstring(page_xml)
     xps_files = [child for child in root
                  if child.tag.rsplit("}", 1)[-1] == "XPSFile"]
-    callbacks = sum(
-        1 for xps in xps_files for child in xps
-        if child.tag.rsplit("}", 1)[-1] == "CallbackID"
-    )
-    if not xps_files or callbacks < len(xps_files):
+    counts = [sum(child.tag.rsplit("}", 1)[-1] == "CallbackID" for child in xps)
+              for xps in xps_files]
+    if not counts or not all(counts):
         raise CopyValidationError(
             "页面缺少 XPSFile/CallbackID，只剩固定栅格预览图；"
             "这类旧版复制页放大后不会重新变清晰。")
     return PageSignature(
-        images=image_signatures(page_xml),
+        images=_image_signatures(root),
         xps_files=len(xps_files),
-        callbacks=callbacks,
+        callbacks=sum(counts),
     )
+
+
+def verify_duplicate_printout(client: OneNoteClient, original: Page, duplicate: Page) -> None:
+    """页数翻倍仅是线索。回收前逐对核对图片，并保护第二份上的独有笔记。"""
+    if original.name != duplicate.name or original.level != duplicate.level:
+        raise CopyValidationError("两份打印页的标题或层级不一致")
+    expected = image_signatures(client.get_page_content(original.id, PI_ALL))
+    root = ET.fromstring(client.get_page_content(duplicate.id, PI_ALL))
+    for child in root:
+        if child.tag == f"{{{ONE_NS}}}Title":
+            continue
+        for node in child.iter():
+            tag = node.tag.rsplit("}", 1)[-1]
+            if (tag in {"InkDrawing", "InkWord", "InsertedFile", "MediaFile", "Table"}
+                    or (tag == "T" and (node.text or "").strip())):
+                raise CopyValidationError("待去重页含笔记或附件")
+    assert_images_equal(expected, _image_signatures(root))
 
 
 def assert_images_equal(expected: tuple[ImageSignature, ...],

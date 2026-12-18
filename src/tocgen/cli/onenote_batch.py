@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import msvcrt
 import os
 from pathlib import Path
@@ -41,15 +42,24 @@ class BatchJob:
     def from_dict(cls, raw: dict, index: int) -> "BatchJob":
         if not isinstance(raw, dict):
             raise BatchPlanError(f"第 {index} 个任务必须是 JSON 对象。")
-        source = str(raw.get("source_notebook", "")).strip()
-        if not source:
+        source = raw.get("source_notebook")
+        if not isinstance(source, str) or not source.strip():
             raise BatchPlanError(f"第 {index} 个任务缺少 source_notebook。")
+        source = source.strip()
+        for name in ("target_notebook", "source_section_group", "ref_notebook"):
+            if raw.get(name) is not None and (not isinstance(raw[name], str) or not raw[name].strip()):
+                raise BatchPlanError(f"第 {index} 个任务的 {name} 须为非空字符串。")
+        if type(raw.get("create_target", True)) is not bool:
+            raise BatchPlanError(f"第 {index} 个任务的 create_target 须为布尔值。")
         target = raw.get("target_notebook")
         group = raw.get("source_section_group")
         reference = raw.get("ref_notebook")
-        settle = float(raw.get("sync_settle", 8.0))
-        timeout = float(raw.get("ready_timeout", 120.0))
-        if settle < 0 or timeout <= 0:
+        try:
+            settle = float(raw.get("sync_settle", 8.0))
+            timeout = float(raw.get("ready_timeout", 120.0))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise BatchPlanError(f"第 {index} 个任务超时参数须为数字。") from exc
+        if not math.isfinite(settle) or not math.isfinite(timeout) or settle < 0 or timeout <= 0:
             raise BatchPlanError(
                 f"第 {index} 个任务的 sync_settle 必须 >= 0，"
                 "ready_timeout 必须 > 0。")
@@ -87,7 +97,7 @@ def _console_write(value: str) -> None:
 
 def load_plan(path: Path) -> BatchPlan:
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError) as exc:
         raise BatchPlanError(f"无法读取任务清单 {path}：{exc}") from exc
     if not isinstance(raw, dict) or raw.get("version") != 1:
@@ -164,7 +174,7 @@ def _load_or_create_state(path: Path, plan: BatchPlan, *, mode: str) -> dict:
     if not path.exists():
         return _initial_state(plan, mode=mode)
     try:
-        state = json.loads(path.read_text(encoding="utf-8"))
+        state = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError) as exc:
         raise BatchPlanError(f"状态文件无法读取：{path}：{exc}") from exc
     if state.get("plan_sha256") != plan.sha256:
@@ -268,7 +278,7 @@ def run_plan(plan: BatchPlan, *, state_path: Path, log_path: Path,
              lock_path: Path, cwd: Path, write: bool, max_attempts: int,
              retry_delay: float,
              child_runner: Callable[..., int] = run_child) -> int:
-    if max_attempts < 1 or retry_delay < 0:
+    if max_attempts < 1 or not math.isfinite(retry_delay) or retry_delay < 0:
         raise BatchPlanError("max_attempts 必须 >= 1，retry_delay 必须 >= 0。")
     mode = "write" if write else "dry-run"
     with single_instance_lock(lock_path):

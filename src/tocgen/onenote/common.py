@@ -25,7 +25,20 @@ def section_number(name: str, prefix: str) -> int | None:
     if not name.startswith(prefix):
         return None
     rest = name[len(prefix):].strip()
-    return int(rest) if rest.isdigit() else None
+    return int(rest) if rest.isdecimal() else None
+
+
+def unique_sections(sections: list[Section], key) -> dict:
+    """操作前一次性检查映射。多本书同名分区不能用后者静默覆盖前者。"""
+    result = {}
+    for section in sections:
+        value = key(section)
+        if value is None:
+            continue
+        if value in result:
+            raise ValueError(f"分区映射重复：{value}，请用 --section-group 限定唯一分区组。")
+        result[value] = section
+    return result
 
 
 def sorted_pdfs(folder: Path) -> list[Path]:
@@ -35,7 +48,10 @@ def sorted_pdfs(folder: Path) -> list[Path]:
     """
     def sort_key(p: Path):
         m = _NUM_PREFIX.match(p.stem)
-        return (int(m.group(1)) if m else 1 << 30, p.stem)
+        # 同一章节被切为 _1 … _10 时，字符串排序会将 _10 插到 _2 前面。
+        suffix = re.fullmatch(r"(.+)_([0-9]+)", p.stem) if m else None
+        return (int(m.group(1)) if m else 1 << 30,
+                suffix[1] if suffix else p.stem, int(suffix[2]) if suffix else 0, p.stem)
     return sorted(folder.glob("*.pdf"), key=sort_key)
 
 

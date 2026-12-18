@@ -553,6 +553,10 @@ class AutoMaskTests(unittest.TestCase):
             p = patch.object(paths, name, value)
             p.start()
             self.addCleanup(p.stop)
+        # 即使某个回归导致缓存意外未命中，也不能启动本机配置的 OCR 进程。
+        worker = patch.object(paths, "paddle_python", return_value=None)
+        worker.start()
+        self.addCleanup(worker.stop)
         p = patch.object(paths, "ocr_root", return_value=None)
         p.start()
         self.addCleanup(p.stop)
@@ -829,6 +833,25 @@ class AutoMaskTests(unittest.TestCase):
                 ma.auto_mask_book("missing", level=2, offset=0, preview=False)
         self.assertFalse(paths.boundary_mask_path("missing").exists())
 
+    def test_cli_all_includes_same_page_only_book(self):
+        book = "同页"
+        self.make_book(book)
+        paths.toc_parsed_path(book).write_text("1|Old|2\n1|New section|2\n", encoding="utf-8-sig")
+        paths.boundary_overlap_path(book).unlink()
+        with patch.object(sys, "argv", ["toc-boundaries", "auto-mask", "--all", "--offset", "0", "--no-preview"]), \
+                patch.object(ma, "_worker_batch") as gpu, contextlib.redirect_stdout(io.StringIO()):
+            cli.main()
+        gpu.assert_not_called()
+        self.assertEqual(set(split.load_boundary_mask(book)), {(2, 'New section')})
+
+    def test_source_change_and_misplaced_layout_are_not_cache_hits(self):
+        payload = self.make_book("缓存")
+        path = paths.boundaries_dir("缓存") / "layout" / "p0002.json"
+        for change in (dict(source_revision=['old', 1, 1]), dict(pdf_page=3)):
+            ma._write_json(path, {**payload, **change})
+            ctx = ma._prepare("缓存", 2, 0, False)
+            self.assertEqual([j['page'] for j in ctx['jobs']], [2])
+
     def test_cli_all_filters_empty_books_and_preserves_render_grid_dispatch(self):
         self.make_book("cached")
         paths.boundary_overlap_path("cached").write_text("2|New section\n", encoding="utf-8")
@@ -866,6 +889,8 @@ class WorkerTests(unittest.TestCase):
                 doc.save(pdf)
             model = unittest.mock.Mock()
             model.predict.return_value = [{"boxes": [
+                {"label": "bad", "score": .95, "coordinate": [40, 160]},
+                {"label": "bad", "score": .95, "coordinate": [40, 160, float('nan'), 240]},
                 {"label": "paragraph_title", "score": .95, "coordinate": [40, 160, 360, 240]}]}]
             ctor = unittest.mock.Mock(return_value=model)
             rec = unittest.mock.Mock()

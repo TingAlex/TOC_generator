@@ -9,7 +9,7 @@
 import argparse
 
 from ..onenote.client import OneNoteClient, Section
-from ..onenote.common import DEFAULT_NOTEBOOK, resolve_scope
+from ..onenote.common import DEFAULT_NOTEBOOK, unique_sections, resolve_scope
 
 
 def parse_exts(raw: str) -> set[str]:
@@ -92,9 +92,12 @@ def main() -> None:
     scope_sections, scope_desc = scope
     print(f"笔记本：{nb.name}　范围：{scope_desc}　模式：{mode}　扩展名：{'/'.join(sorted(exts))}")
 
-    sec_by_name = {sec.name: sec for sec in scope_sections}
+    try:
+        sec_by_name = unique_sections(scope_sections, lambda s: s.name if s.name in want_names else None)
+    except ValueError as exc:
+        parser.error(str(exc))
     total = {"hits": 0, "deleted": 0, "missing": 0}
-    for name in want_names:
+    for name in dict.fromkeys(want_names):
         sec = sec_by_name.get(name)
         if sec is None:
             print(f"\n[{name}] ⚠ 找不到此分区，跳过。")
