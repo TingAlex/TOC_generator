@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { useWorkbench } from '../../composables/workbench'
 
-const { library: lib, books } = useWorkbench()
+const app=useWorkbench()
+const { library: lib, books } = app
 
 const topics = [
   '全科综合',
@@ -34,6 +35,7 @@ async function openBindings() {
 </script>
 <template>
   <div id="libraryToolbar">
+    <button @click="app.switchView('toc-search')">← 返回{{ lib.tocResults ? '「'+lib.tocResults.query+'」搜索结果' : '知识检索' }}</button>
     <form class="lib-search-form" @submit.prevent="lib.search()">
       <input
         id="libSearchInput"

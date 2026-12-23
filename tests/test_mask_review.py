@@ -125,6 +125,19 @@ class ReviewTests(unittest.TestCase):
         paths.boundary_mask_path(self.book).write_text('# 三节共页\n'+rect_line(1, 'B', specs[0])+rect_line(1, 'C', specs[1]), encoding='utf-8')
         return g, specs
 
+    def test_empty_review_can_discover_starts_without_committing_other_pages(self):
+        paths.boundary_overlap_path(self.book).write_text('', encoding='utf8')
+        paths.boundary_mask_path(self.book).write_text('', encoding='utf8')
+        self.write_json('review_pages.json', {'version':2,'pages':{},'book_status':'done'})
+        self.assertEqual(self.app.book(self.book)['pages'], [])
+        d = self.app.review_starts(self.book)
+        self.assertEqual(len(d['pages']),3)
+        self.assertEqual(d['status'],'not_started')
+        self.app.update('save-page',dict(book=self.book,pdf_page=2,confirmed=True))
+        self.assertEqual(len(mr.split.load_boundary_mask(self.book)),1)
+        self.assertEqual(len(mr.split.load_boundary_overlap(self.book)),1)
+        self.assertEqual(len(self.app.book(self.book)['pages']),3)
+
     def test_books_page_metadata_offsets_and_new_state(self):
         self.make_book('missing', source=False)
         self.make_book('no-report', report=False)

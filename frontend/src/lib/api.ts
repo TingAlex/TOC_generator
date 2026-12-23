@@ -8,7 +8,8 @@ return value
 const query=(book:string)=>'?book='+encodeURIComponent(book)
 type Update={book_summary:BookSummary;page:PageItem}
 export const api={
-books:()=>request<{data_dir:string;books:BookSummary[]}>('books'),
+books:()=>request<{data_dir:string;books:BookSummary[]}>('books?quick=1'),
+reviewStarts:(book:string)=>request<BookDetail>('review-starts',{book}),
 notes:()=>request<{data_dir:string;total:number;notes:(PageItem & {book:string;status:Status;book_status:Status})[]}>('notes'),
 book:(book:string)=>request<BookDetail>('book'+query(book)),
 plan:(book:string)=>request<SplitPlan>('split-plan'+query(book)),

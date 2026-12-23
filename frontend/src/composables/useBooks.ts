@@ -16,8 +16,22 @@ const groups=computed(()=>Object.entries(names).map(([key,label])=>({key,label,b
 const active=computed(()=>detail.value?.book??'')
 async function load(){
  const r=await api.books()
+ // Old servers may include stale review snapshots. Verify flagged books
+ // against their current boundaries without blocking the selected book.
  list.value=r.books;dataDir.value=r.data_dir
+ void verifyFlags(list.value.filter(b=>b.status==='recheck' && b.new_pages===0 && b.confirmed<b.pages))
  return list.value.find(b=>b.book===new URLSearchParams(location.search).get('book'))??list.value[0]
+}
+async function verifyFlags(flags:BookSummary[]){
+ for (const entry of flags){
+  try {
+   const detail=await api.book(entry.book)
+   if (!list.value.includes(entry) || active.value===entry.book) continue
+   update({...entry,status:detail.status,pages:detail.pages.length,
+    confirmed:detail.pages.filter(p=>p.confirmed).length,
+    noted:detail.pages.filter(p=>p.note).length,new_pages:detail.pages.filter(p=>p.is_new).length})
+  } catch { /* Preserve the original flag if the book cannot be verified. */ }
+ }
 }
 function update(s:BookSummary){
 const i=list.value.findIndex(b=>b.book===s.book)

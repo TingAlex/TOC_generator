@@ -281,6 +281,110 @@ class ExpertDbTests(unittest.TestCase):
                 server.shutdown()
                 thread.join(2)
 
+    def test_qa_review_workflow_dual_routing_collision_and_persistence(self):
+        # 1. Profiled dual-routing book (新高掌主书): inline 【例1.1】 + trailing 【变式1.1.1】 + masked ocr_lines.
+        xgz_key = '新高掌（2026版3+3）/新高掌-测试分册'
+        self.make_pdf_and_toc(
+            xgz_key,
+            3,
+            [
+                dict(level=2, title='1.1 函数的概念', page=1),
+                dict(level=2, title='1.2 函数的单调性', page=2),
+                dict(level=1, title='变式题参考答案', page=3),
+            ],
+            overlap='2|1.2 函数的单调性\n',
+            mask='2|1.2 函数的单调性|0.5\n',
+        )
+        # Page 1: 【例1.1】 with inline 【解析】 + 【变式1.1.1】 (needs trailing answer).
+        self.write_page_ocr(xgz_key, 1, [
+            dict(block_label='text', block_content='【例1.1】求函数定义域\n【解析】由题意得 x>0。', block_bbox=[60, 100, 900, 320], block_order=1),
+            dict(block_label='text', block_content='【变式1.1.1】已知 f(x)=x^2，求值域。', block_bbox=[60, 360, 900, 520], block_order=2),
+        ])
+        # Page 2: upper half belongs to 1.1, lower half belongs to 1.2 (with ocr_lines filtered by mask).
+        pages_dir = self.ocr_dir / 'books' / ocr_batch.book_slug(xgz_key) / 'pages'
+        p2 = dict(
+            book_key=xgz_key, page=2, dpi=150, width=1000, height=1000,
+            model='PP-StructureV3', elapsed_sec=1.0,
+            parsing_res_list=[
+                dict(block_label='text', block_content='【变式1.1.2】上半页题目', block_bbox=[60, 120, 900, 320], block_order=1),
+                dict(block_label='text', block_content='【例1.2】下半页1.2例题\n【解析】单调递增。', block_bbox=[60, 620, 900, 820], block_order=2),
+            ],
+            ocr_lines=[
+                [60, 120, 900, 200, '【变式1.1.2】上半页题目'],
+                [60, 620, 900, 700, '【例1.2】下半页1.2例题'],
+                [60, 720, 900, 800, '【解析】单调递增。'],
+            ],
+            md_text='【变式1.1.2】上半页题目\n【例1.2】下半页1.2例题\n【解析】单调递增。',
+            updated_at='2026-12-20T12:00:00+08:00',
+        )
+        (pages_dir / 'p0002.json').write_text(json.dumps(p2, ensure_ascii=False), encoding='utf-8')
+        # Page 3: trailing answers for 【变式1.1.1】 and 【变式1.1.2】.
+        self.write_page_ocr(xgz_key, 3, [
+            dict(block_label='text', block_content='【变式1.1.1】解析：值域为 [0,+∞)。\n【变式1.1.2】解析：上半页答案。', block_bbox=[60, 100, 900, 600], block_order=1),
+        ])
+        catalog.sync_catalog()
+
+        expert_db.ingest_book_blocks(xgz_key)
+        expert_db.match_block_answers(xgz_key)
+
+        b1_units = expert_db.list_block_units(xgz_key, '001', unit_kind='question')
+        b2_units = expert_db.list_block_units(xgz_key, '002', unit_kind='question')
+        self.assertEqual([u['label'] for u in b1_units], ['例1.1', '变式1.1.1', '变式1.1.2'])
+        self.assertEqual([u['label'] for u in b2_units], ['例1.2'])
+
+        # Review workflow + HTTP API + persistence across rematch_book.
+        book_view = expert_db.qa_review_book(xgz_key, status='all')
+        self.assertEqual(book_view['summary']['questions'], 4)
+        self.assertEqual(book_view['summary']['matched'], 4)
+
+        target_q = next(it for it in book_view['items'] if it['block_id'] == '001' and it['label'] == '变式1.1.1')
+        ans_units = expert_db.list_block_units(xgz_key, '003', unit_kind='answer')
+        self.assertGreaterEqual(len(ans_units), 2)
+        alt_ans = next(u for u in ans_units if u['label'] == '变式1.1.2')
+
+        # Save manual override, verify it persists across rematch_book.
+        saved = expert_db.save_qa_review(target_q['unit_id'], status='manual', override_ans_unit_id=alt_ans['unit_id'], note='人工核对改绑')
+        self.assertTrue(saved['ok'])
+        self.assertEqual(saved['item']['review_status'], 'manual')
+        self.assertEqual(saved['item']['matched_answer']['ans_unit_id'], alt_ans['unit_id'])
+
+        rematched = expert_db.rematch_book(xgz_key)
+        self.assertTrue(rematched['ok'])
+        after_view = expert_db.qa_review_book(xgz_key, status='manual')
+        self.assertEqual(len(after_view['items']), 1)
+        self.assertEqual(after_view['items'][0]['matched_answer']['ans_unit_id'], alt_ans['unit_id'])
+        self.assertEqual(after_view['items'][0]['review_note'], '人工核对改绑')
+
+        # HTTP endpoints check.
+        with library_api.create_server(port=0) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                base = f'http://127.0.0.1:{server.server_port}'
+                with urlopen(f'{base}/api/lib/qa-review/overview') as resp:
+                    ov = json.load(resp)
+                    self.assertEqual(ov['totals']['books'], 1)
+                    self.assertEqual(ov['totals']['manual'], 1)
+                with urlopen(f'{base}/api/lib/qa-review/book?' + urlencode(dict(book=xgz_key, status='all'))) as resp:
+                    bk = json.load(resp)
+                    self.assertEqual(bk['summary']['questions'], 4)
+                with urlopen(f'{base}/api/lib/qa-review/candidates?' + urlencode(dict(unit=target_q['unit_id']))) as resp:
+                    cands = json.load(resp)
+                    self.assertTrue(cands['candidates'])
+                req = Request(
+                    f'{base}/api/lib/qa-review/save',
+                    data=json.dumps(dict(unit_id=target_q['unit_id'], status='confirmed', note='HTTP确认')).encode('utf-8'),
+                    headers={'Content-Type': 'application/json'},
+                    method='POST',
+                )
+                with urlopen(req) as resp:
+                    res = json.load(resp)
+                    self.assertTrue(res['ok'])
+                    self.assertEqual(res['item']['review_status'], 'confirmed')
+            finally:
+                server.shutdown()
+                thread.join(2)
+
 
 if __name__ == '__main__':
     unittest.main()

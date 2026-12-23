@@ -1,5 +1,6 @@
 import { reactive, ref, inject, markRaw, type InjectionKey } from 'vue'
 import { useBooks } from './useBooks'
+import { useChunkReview } from './useChunkReview'
 import { useImageCache } from './useImageCache'
 import { useLibrary } from './useLibrary'
 import { useMaskEditor } from './useMaskEditor'
@@ -7,24 +8,26 @@ import { useSplitPlan } from './useSplitPlan'
 import { api } from '../lib/api'
 import type { StatusAction } from '../lib/types'
 
-export type View = 'plan' | 'mask' | 'library'
+export type View = 'home' | 'plan' | 'mask' | 'library' | 'toc-search' | 'chunks'
 
 export function createWorkbench() {
   const books = useBooks()
   const cache = markRaw(useImageCache())
   const library = useLibrary()
+  const chunks = useChunkReview()
   const mask = useMaskEditor(books, (book) => plan.invalidate(book))
   const plan = useSplitPlan((r) => {
     books.update(r.book_summary)
     mask.load(r.book_detail, mask.index, true)
   })
-  const view = ref<View>('mask')
+  const view = ref<View>('home')
   const busy = ref(false)
 
   function notify(text: string, w = false) {
     if (view.value === 'plan') plan.notify(text, w)
-    else if (view.value === 'library') library.notify(text, w)
-    else mask.notify(text, w)
+    else if (view.value === 'chunks') chunks.notify(text, w)
+    else if (view.value === 'library' || view.value === 'toc-search') library.notify(text, w)
+    else if (view.value === 'mask') mask.notify(text, w)
   }
 
   async function navigate(action: () => void | Promise<void>) {
@@ -55,24 +58,71 @@ export function createWorkbench() {
       new_pages: pages.filter((p) => p.is_new).length,
       has_plan: books.list.find((b) => b.book === book)?.has_plan ?? false,
     })
-    if (view.value === 'library') {
+    if (view.value === 'toc-search') {
+      library.rememberResults()
+      view.value='library'
+      await library.openBook(book,true)
+    } else if (view.value === 'library') {
       await library.openBook(book, true)
+    } else if (view.value === 'chunks') {
+      await chunks.loadBook(book, false)
     }
   }
 
-  const init = () =>
-    navigate(async () => {
-      const first = await books.load()
-      if (first) await open(first.book)
-    })
+  let ready:Promise<void> = Promise.resolve()
+  const init = () => {
+    ready=(async()=>{
+      const first=await books.load()
+      if (!first) return
+      const params=new URLSearchParams(location.search)
+      const data=await api.book(first.book)
+      const targetPdf=Number(params.get('pdf_page') || 0)
+      const targetPrinted=Number(params.get('page') || 0)
+      let i=-1
+      if (targetPdf > 0 && data.pages.length) {
+        i = data.pages.findIndex(p => p.pdf_page === targetPdf)
+        if (i < 0) {
+          let bestDist = Infinity
+          data.pages.forEach((p, idx) => {
+            const d = Math.abs(p.pdf_page - targetPdf)
+            if (d < bestDist) { bestDist = d; i = idx }
+          })
+        }
+      } else if (targetPrinted > 0) {
+        i = data.pages.findIndex(p => p.printed_page === targetPrinted)
+      }
+      if (!books.active) mask.load(data, Math.max(i, 0))
+      const reqView = params.get('view')
+      if (reqView === 'mask' || (params.get('review') === '1' && view.value === 'home')) {
+        view.value = 'mask'
+      } else if (reqView === 'plan') {
+        await plan.load(first.book)
+        view.value = 'plan'
+      } else if (reqView === 'chunks') {
+        await chunks.loadBook(first.book, false)
+        const reqBlock = params.get('block')
+        if (reqBlock) await chunks.loadScene(first.book, reqBlock)
+        const relP = Number(params.get('rel_page') || 0)
+        if (relP >= 1) chunks.currentPage = relP
+        view.value = 'chunks'
+      }
+    })().catch(e=>notify(String(e),true))
+    return ready
+  }
 
   const choose = (book: string) => navigate(() => open(book))
 
-  const switchView = (next: View) => {
-    if (view.value === next || (!books.active && next !== 'library')) return
+  const switchView = (next: View): Promise<void> | undefined => {
+    if (view.value === next) return
+    if (!books.active && (next === 'plan' || next === 'mask' || next === 'chunks')) {
+      return ready.then(()=>books.active ? switchView(next) : undefined)
+    }
     return navigate(async () => {
       if (next === 'plan') await plan.load(books.active)
-      if (next === 'library') await library.ensureLoaded(books.active)
+      if (next === 'library' || next === 'toc-search') void library.ensureLoaded()
+      if (view.value==='toc-search') library.rememberResults()
+      if (next==='toc-search') library.restoreResults()
+      if (next === 'chunks') await chunks.ensureLoaded(books.active)
       mask.help = mask.adjacent = false
       view.value = next
     })
@@ -105,7 +155,8 @@ export function createWorkbench() {
       (e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable=true]'))
     )
       return
-    if (view.value === 'library') return
+    if (view.value === 'home' || view.value === 'library' || view.value === 'toc-search') return
+    if (view.value === 'chunks') return chunks.key(e)
     if (view.value === 'plan') return plan.key(e)
     const k = e.key.toLowerCase()
     if (k === 'escape') {
@@ -168,6 +219,7 @@ export function createWorkbench() {
   return reactive({
     books,
     library,
+    chunks,
     mask,
     plan,
     cache,

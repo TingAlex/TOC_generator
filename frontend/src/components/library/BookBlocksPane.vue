@@ -1,11 +1,20 @@
 <script setup lang="ts">
+import { ref, watchPostEffect } from 'vue'
 import { useWorkbench } from '../../composables/workbench'
 import { fromVirtualBlock, toBasketItem } from '../../composables/useLibrary'
 
 const { library: lib } = useWorkbench()
+const emit=defineEmits<{picked:[]}>()
+const pane=ref<HTMLElement>()
+watchPostEffect(()=>{
+  const el=pane.value
+  if(!el || lib.loadingBook || !lib.currentBookDetail || !lib.selected?.block_uid)return
+  const row=el.querySelector<HTMLElement>('.block-row.active')
+  if(row)el.scrollTop+=row.getBoundingClientRect().top-el.getBoundingClientRect().top-8
+})
 </script>
 <template>
-  <div id="bookBlocksPane" class="lib-scroll">
+  <div id="bookBlocksPane" ref="pane" class="lib-scroll">
     <div v-if="lib.loadingBook" class="lib-empty-hint">正在读取全书虚拟块目录…</div>
     <div v-else-if="lib.bookError" class="lib-error-box">{{ lib.bookError }}</div>
     <div v-else-if="!lib.currentBookDetail" class="lib-empty-hint">请在左侧书单选择一本书查看其知识块。</div>
@@ -46,10 +55,11 @@ const { library: lib } = useWorkbench()
           v-for="b in lib.currentBookDetail.blocks"
           :key="b.block_uid"
           class="block-row"
+          :aria-current="lib.selected?.book_key===lib.currentBookDetail.book_key && lib.selected?.block_uid===b.block_uid?'location':undefined"
           :class="{
             active: lib.selected?.book_key === lib.currentBookDetail.book_key && lib.selected?.block_uid === b.block_uid,
           }"
-          @click="lib.selectBlock(fromVirtualBlock(b, lib.currentBookDetail.book_key, lib.currentBookDetail.title))"
+          @click="lib.selectBlock(fromVirtualBlock(b, lib.currentBookDetail.book_key, lib.currentBookDetail.title));emit('picked')"
         >
           <div class="block-row-main">
             <div class="block-title-line">

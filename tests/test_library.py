@@ -17,6 +17,7 @@ class SyntheticBase(unittest.TestCase):
         self.old = paths.data_dir()
         self.tmp = tempfile.TemporaryDirectory()
         paths.set_data_dir(self.tmp.name)
+        self.enterContext(patch.dict('os.environ', TOCGEN_OCR_VL_DIR=str(Path(self.tmp.name) / 'ocr')))
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(paths.set_data_dir, self.old)
         library._PAGE_CACHE.clear()
@@ -131,6 +132,7 @@ class LibraryTests(SyntheticBase):
                     self.assertEqual(load.call_count, 3)
                 finally:
                     paths.set_data_dir(self.tmp.name)
+        self.enterContext(patch.dict('os.environ', TOCGEN_OCR_VL_DIR=str(Path(self.tmp.name) / 'ocr')))
 
     def test_books_source_and_binding_metadata(self):
         self.make_book('圆锥曲线缺源')
@@ -350,3 +352,90 @@ class LibraryTests(SyntheticBase):
             library.export_basket_pdf([])
         with self.assertRaises(ValueError):
             library.read_basket_pdf('../evil.pdf')
+
+    def test_study_search_uses_page_text_without_chunks(self):
+        from tocgen import expert_db, study
+        with expert_db.connect() as conn:
+            conn.execute("INSERT INTO blocks_ocr(book_key,block_id,pdf_start,md_text) VALUES(?,?,?,?)",
+                         (self.key, '001', 1, '<!-- page: 1 -->知识点 切点弦'))
+        self.assertEqual(study.interpret('两个切点的连线怎么求？')[0], '切点弦')
+        hit = library.search_toc('切点弦', study=True)['hits'][0]
+        self.assertEqual(hit['kind'], '知识讲解')
+        self.assertEqual(hit['printed_page'], 1)
+        self.assertIn('切点弦', hit['locations'][0]['snippet'])
+
+    def test_walkthrough_feedback(self):
+        from tocgen import study
+        with self.assertRaises(ValueError):
+            study.feedback({'note':'  '})
+        data = {'point':{'rx':0.5}, 'note':'原页'}
+        code = study.feedback(data)['code']
+        self.assertEqual(json.loads((paths.ocr_vl_dir() / 'walkthrough' / (code+'.json')).read_text('utf8')), data)
+
+    def test_search_toc_split_ranking_tokens_and_missing_pdf(self):
+        # Rebuild self.key with a multi-page block containing a folded level-3 sub-heading on page 3.
+        toc.save(paths.toc_parsed_path(self.key), [
+            dict(level=1, title='圆锥曲线', page=1),
+            dict(level=2, title='五、斜率积的三次对合', page=1),
+            dict(level=3, title='2. 三次方程韦达定理与三次齐次化方程', page=3),
+        ])
+        paths.boundary_overlap_path(self.key).write_text('', encoding='utf-8')
+        paths.boundary_mask_path(self.key).write_text('', encoding='utf-8')
+        plan, _ = split_plan.load_plan(self.key)
+        plan['items'][2].update(split=False, override=False)
+        split_plan.save_plan(self.key, plan)
+        # Add an exact-match book (should rank above split match).
+        self.make_book('导数专题书')
+        toc.save(paths.toc_parsed_path('导数专题书'), [
+            dict(level=1, title='三次韦达专题', page=1),
+        ])
+        # Add a book with TOC only and no source PDF.
+        toc.save(paths.toc_parsed_path('无PDF书'), [
+            dict(level=1, title='三次韦达补充讲义', page=5),
+        ])
+        catalog.sync_catalog()
+
+        res = library.search_toc('三次韦达')
+        self.assertEqual(res['book_count'], 3)
+        self.assertEqual(res['total'], 3)
+        self.assertEqual(res['hits'][0]['book_key'], '导数专题书')
+        self.assertEqual(res['hits'][0]['match_kind'], 'exact')
+        self.assertTrue(res['hits'][0]['has_source_pdf'])
+        # Missing PDF exact match appears with has_source_pdf=False and block_id=None
+        missing_hit = next(h for h in res['hits'] if h['book_key'] == '无PDF书')
+        self.assertFalse(missing_hit['has_source_pdf'])
+        self.assertIsNone(missing_hit['block_id'])
+        self.assertEqual(missing_hit['rel_page'], 1)
+        # Split match on level-3 sub-heading returns exact rel_page=3 inside block 001
+        split_hit = next(h for h in res['hits'] if h['book_key'] == self.key)
+        self.assertEqual(split_hit['match_kind'], 'split')
+        self.assertEqual(split_hit['block_id'], '001')
+        self.assertEqual(split_hit['rel_page'], 3)
+        self.assertEqual(split_hit['printed_page'], 3)
+        self.assertEqual(split_hit['toc_path'], ['圆锥曲线', '五、斜率积的三次对合', '2. 三次方程韦达定理与三次齐次化方程'])
+
+        # Space-separated multi-token across toc_path + title.
+        tok_res = library.search_toc('斜率积 齐次化')
+        self.assertEqual([h['book_key'] for h in tok_res['hits']], [self.key])
+        self.assertEqual(tok_res['hits'][0]['match_kind'], 'tokens')
+
+        # HTTP endpoint check + empty query 400.
+        server = library_api.create_server(port=0)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f'http://127.0.0.1:{port}/api/lib/toc-search?' + urlencode({'q': '三次韦达'})
+            with urlopen(Request(url, headers={'Origin': 'http://localhost:8790'}), timeout=5) as response:
+                self.assertEqual(response.status, 200)
+                payload = json.load(response)
+            self.assertEqual(payload['total'], 3)
+            self.assertEqual(payload['hits'][0]['book_key'], '导数专题书')
+            bad_url = f'http://127.0.0.1:{port}/api/lib/toc-search?' + urlencode({'q': '   '})
+            with self.assertRaises(HTTPError) as exc:
+                urlopen(Request(bad_url, headers={'Origin': 'http://localhost:8790'}), timeout=5)
+            self.assertEqual(exc.exception.code, 400)
+            exc.exception.close()
+        finally:
+            server.shutdown()
+            thread.join(2)
