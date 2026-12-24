@@ -1,0 +1,64 @@
+:root {
+  color-scheme: dark;
+  font:
+    14px system-ui,
+    "Microsoft YaHei",
+    sans-serif;
+  color: #e8eaf0;
+  background: #12151c;
+  --muted: #8e98aa;
+  --line: #303746;
+  --purple: #c093ff;
+  --red: #ef404e;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+button,
+input {
+  font: inherit;
+}
+button {
+  background: #252c39;
+  color: inherit;
+  border: 1px solid #3c4658;
+  border-radius: 7px;
+  padding: 7px 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:hover {
+  background: #364156;
+}
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+button.active {
+  border-color: #88a5f3;
+  background: #30446a;
+}
+input {
+  background: #181d28;
+  border: 1px solid #3b4456;
+  border-radius: 7px;
+  padding: 8px;
+  color: inherit;
+  min-width: 0;
+}
+input:focus {
+  outline: 1px solid #83a6ff;
+}
+.has-note {
+  border-color: var(--purple);
+  color: #dfc7ff;
+}
+[hidden] {
+  display: none !important;
+}
