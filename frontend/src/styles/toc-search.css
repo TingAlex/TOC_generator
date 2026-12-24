@@ -1,0 +1,48 @@
+
+/* 知识检索：把垂直空间留给原页 */
+#app:has(#tocSearchView){grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+main:has(#tocSearchView){grid-template-rows:auto minmax(0,1fr)}
+main:has(#tocSearchView) header{padding:5px 10px}
+main:has(#tocSearchView.reader-focus){grid-template-rows:minmax(0,1fr)}
+main:has(#tocSearchView.reader-focus) header{display:none}
+#tocSearchView{display:grid;grid-template-columns:clamp(345px,28vw,440px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);min-height:0;position:relative}
+#tocSearchView.reader-focus{grid-template-columns:minmax(0,1fr)}
+.study-sidebar,.study-search{display:flex;flex-direction:column;min-height:0;min-width:0;flex:1;background:#171d27}
+.study-sidebar>aside{flex:1;min-height:0}
+.study-tabs{display:flex;padding:7px;gap:5px}
+.study-tabs button:last-child{margin-left:auto}
+#tocSearchView #libraryWorkspace{display:flex;flex:1;min-height:0;padding:4px}
+#tocSearchView #libraryMainPane{width:100%}
+#tocSearchView #tocSearchToolbar{max-height:35vh;overflow:auto;flex:none;padding:8px}
+#tocSearchView .lib-search-form{display:grid;grid-template-columns:1fr auto}
+#tocSearchInput{grid-column:1/-1;width:100%}
+#tocSearchView :is(.toc-hit-row,.toc-hit-meta,.shelf-summary-bar,.lib-quick-row,#libraryFooter){flex-wrap:wrap}
+#tocSearchView .toc-hit-main{flex-basis:100%;min-width:0;overflow-wrap:anywhere}
+#tocSearchView .block-row-actions{flex-direction:row;flex-wrap:wrap}
+#tocSearchResults{padding:6px}
+#tocSearchView #libraryFooter{padding:6px;gap:4px}
+#tocSearchView #libraryInspector{width:100%;min-width:0}
+body:has(#tocSearchView) .walk-panel:not(:has(textarea)){left:3px;right:auto;bottom:2px}
+body:has(#tocSearchView) .walk-panel:not(:has(textarea)) button{width:47px;padding:4px 0;font-size:11px;white-space:normal}
+body:has(#tocSearchView:not(.reader-focus)) .walk-panel:not(:has(textarea)){left:calc(clamp(345px,28vw,440px) + 3px)}
+@media(max-width:899px){
+  #tocSearchView{grid-template-columns:minmax(0,1fr)}
+  #tocSearchView:not(.reader-focus) .reading-area{display:none}
+  body:has(#tocSearchView:not(.reader-focus)) .walk-panel:not(:has(textarea)){left:auto;right:4px;bottom:44px}
+}
+.study-tabs{flex-wrap:wrap}.study-tabs button{padding:7px 6px;font-size:13px}
+.study-sidebar #bookBlocksPane{overflow-anchor:none;scrollbar-gutter:stable;padding:8px}
+.study-sidebar #bookBlocksPane .block-row{flex-wrap:wrap;cursor:pointer;overflow-wrap:anywhere}
+.study-sidebar #bookBlocksPane .block-row-main{flex-basis:100%}
+.study-sidebar #bookBlocksPane .block-row-actions{flex-direction:row}
+.study-sidebar #bookBlocksPane .block-row.active{border-color:#80bcff;box-shadow:inset 4px 0 #80bcff;background:#233d60;color:white}
+#tocSearchView .lib-search-form{grid-template-columns:minmax(0,1fr) auto}
+.scope-row{display:flex;gap:5px;min-width:0;align-items:center}
+#scopePicker{flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:5px;color:#b9dcff;text-align:left}
+#scopePicker span,.read-scope{overflow:hidden;text-overflow:ellipsis;max-width:100%;white-space:nowrap}
+.book-picker{display:flex;flex:1;min-height:0;flex-direction:column;gap:7px;padding:10px}
+.book-picker button{text-align:left;white-space:normal;overflow-wrap:anywhere}
+.book-picker small{color:#a0b7d1}
+.book-options{display:grid;gap:4px;overflow:auto;min-height:0}
+.scope-hit{color:#92d9cc}
+#tocSearchView .unavailable-box .tag{white-space:normal;overflow-wrap:anywhere}
