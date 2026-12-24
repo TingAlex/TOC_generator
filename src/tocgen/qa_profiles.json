@@ -1,0 +1,675 @@
+{
+  "version": "1.0",
+  "profiles": [
+    {
+      "family": "zhenti_2000",
+      "display_name": "2027高考数学分类狂刷2000题（主书+答案册）",
+      "book_key_patterns": ["2027数学真题分类全刷2000/2027高考数学分类狂刷2000题主书"],
+      "companion_answer_book": "2027数学真题分类全刷2000/2000题答案",
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "vision_footnote"],
+      "midline_split_re": "(?<!^)\\s*(?=【\\s*\\d{1,4}\\s*】)",
+      "line_noise": [
+        "^\\s*\\d{1,3}\\s*$",
+        "^\\s*公众号[：:]\\s*\\S+\\s*$"
+      ],
+      "exclude_block_titles": "目录|前言|师说",
+      "section_break_re": "^\\s*(?:菜菜讲方法|类型\\s*[IⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ工\\d一二三四五六七八九十]+\\s*[：:])",
+      "question_types": [
+        {
+          "kind": "exam_question",
+          "scope": "all",
+          "strict_label_re": "^\\s*【\\s*(?P<label>\\d{1,4})\\s*】",
+          "tolerant_label_re": [
+            "^\\s*【\\s*(?P<label>[①②③④⑤⑥⑦⑧⑨⑩])\\s*】",
+            "^\\s*【\\s*(?P<label>\\d{1,4})(?=\\s*[（(\\[【]\\s*(?:19|20)\\d\\d)",
+            "^\\s*(?:\\$\\\\left\\[|\\[)\\s*(?P<label>\\d{1,4})\\s*(?:\\\\right\\]|\\])(?=\\$|\\s*[（(\\[【\\\\])",
+            "^\\s*(?P<label>\\d{1,4})\\s*】(?=\\s*[（(\\[【])"
+          ],
+          "fallback_numeric_when_no_brackets": true,
+          "label_normalizer": "bracket_int",
+          "answer_routing": "companion_book",
+          "companion_label_strict_re": "^\\s*【\\s*(?P<label>\\d{1,4})\\s*】",
+          "companion_label_tolerant_re": [
+            "^\\s*【\\s*(?P<label>[①②③④⑤⑥⑦⑧⑨⑩])\\s*】",
+            "^\\s*【\\s*(?P<label>\\d{1,4})(?=\\s*[A-D]?\\s*(?:解析|解|证明|【))",
+            "^\\s*(?:\\$\\\\left\\[|\\[)\\s*(?P<label>\\d{1,4})\\s*(?:\\\\right\\]|\\])"
+          ]
+        }
+      ]
+    },
+    {
+      "family": "zhenti_2000_ans",
+      "display_name": "2027高考数学分类狂刷2000题答案",
+      "book_key_patterns": ["2027数学真题分类全刷2000/2000题答案"],
+      "is_answer_book": true,
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "vision_footnote"],
+      "midline_split_re": "(?<!^)\\s*(?=【\\s*\\d{1,4}\\s*】)",
+      "line_noise": ["^\\s*\\d{1,3}\\s*$"],
+      "section_break_re": "^\\s*(?:第[一二三四五六七八九十]+章|\\d+\\.\\d+\\s*\\S)",
+      "question_types": [
+        {
+          "kind": "answer",
+          "scope": "all",
+          "strict_label_re": "^\\s*【\\s*(?P<label>\\d{1,4})\\s*】",
+          "tolerant_label_re": [
+            "^\\s*【\\s*(?P<label>[①②③④⑤⑥⑦⑧⑨⑩])\\s*】",
+            "^\\s*【\\s*(?P<label>\\d{1,4})(?=\\s*[A-D]?\\s*(?:解析|解|证明|【))",
+            "^\\s*(?:\\$\\\\left\\[|\\[)\\s*(?P<label>\\d{1,4})\\s*(?:\\\\right\\]|\\])"
+          ],
+          "fallback_numeric_when_no_brackets": true,
+          "label_normalizer": "bracket_int",
+          "answer_routing": "none"
+        }
+      ]
+    },
+    {
+      "family": "xingaozhang_main",
+      "display_name": "新高掌（2026版3+3）主书系列",
+      "book_key_patterns": [
+        "新高掌（2026版3+3）/新高掌-"
+      ],
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "vision_footnote"],
+      "midline_split_re": "(?<!^)\\s*(?=【\\s*(?:例\\s*\\d+\\.\\d+|变式\\s*\\d+\\.\\d+\\.\\d+)\\s*】)",
+      "line_noise": [
+        "^\\s*你真的.*?第[一二]版[）)]?\\s*$",
+        "^\\s*\\d{1,3}\\s*$"
+      ],
+      "exclude_block_titles": "目录|前言|编委会",
+      "trailing_answer_block_titles": "变式题参考答案",
+      "section_break_re": "^\\s*【\\s*(?:知识点|经验总结|结论总结|方法总结|规律总结|问题)\\s*[\\d.]*\\s*】",
+      "question_types": [
+        {
+          "kind": "example",
+          "scope": "all",
+          "exclude_scope_title_re": "变式题参考答案",
+          "strict_label_re": "^\\s*【\\s*例\\s*(?P<label>\\d+\\.\\d+)\\s*】",
+          "tolerant_label_re": [
+            "^\\s*【\\s*例\\s*(?P<label>\\d+\\.\\d+)(?=\\s*[（(])"
+          ],
+          "label_normalizer": "prefix_example_dotted",
+          "answer_routing": "inline",
+          "inline_solution_re": "^\\s*【\\s*(?:解析\\s*\\d*|答案|证明|分析)\\s*】"
+        },
+        {
+          "kind": "variant",
+          "scope": "all",
+          "exclude_scope_title_re": "变式题参考答案",
+          "strict_label_re": "^\\s*【\\s*变式\\s*(?P<label>\\d+\\.\\d+\\.\\d+)\\s*】",
+          "tolerant_label_re": [
+            "^\\s*【\\s*变式\\s*(?P<label>\\d+\\.\\d+\\.\\d+)(?=\\s*[（(])"
+          ],
+          "label_normalizer": "prefix_variant_dotted",
+          "answer_routing": "trailing_block",
+          "trailing_block_title_re": "变式题参考答案"
+        },
+        {
+          "kind": "variant_answer",
+          "unit_kind_override": "answer",
+          "scope": "title",
+          "scope_title_re": "变式题参考答案",
+          "strict_label_re": "^\\s*【\\s*变式\\s*(?P<label>\\d+\\.\\d+\\.\\d+)\\s*】",
+          "tolerant_label_re": [
+            "^\\s*变式\\s*(?P<label>\\d+\\.\\d+\\.\\d+)\\b"
+          ],
+          "label_normalizer": "prefix_variant_dotted",
+          "answer_routing": "none"
+        }
+      ]
+    },
+    {
+      "family": "xingaozhang_i",
+      "display_name": "新高掌i练习系列",
+      "book_key_patterns": [
+        "新高掌（2026版3+3）/新高掌i练习-"
+      ],
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "vision_footnote"],
+      "line_noise": [
+        "^\\s*掌握了吗[？?].*$",
+        "^\\s*感悟\\s*$",
+        "^\\s*\\d{1,3}\\s*$"
+      ],
+      "exclude_block_titles": "目录|前言",
+      "trailing_answer_block_titles": "^参考答案$",
+      "appendix_section_re": "^\\s*(?P<sec>(?:\\d+\\.\\d+|第\\s*\\d+\\s*章)\\s*[^\\n]{1,30})",
+      "appendix_topic_key_re": "(?:\\d+\\.\\d+|第\\s*\\d+\\s*章)",
+      "question_types": [
+        {
+          "kind": "exercise",
+          "scope": "all",
+          "exclude_scope_title_re": "^参考答案$",
+          "strict_label_re": "^\\s*(?P<label>\\d{1,2})\\s*[.、．](?!\\d)\\s*(?=[（(]\\s*(?:19|20)\\d\\d|已知|设|若|如图|在|从|将|有|某|[a-zA-Z\\u4e00-\\u9fa5])",
+          "tolerant_label_re": [
+            "^\\s*(?P<label>\\d{1,2})\\s*[.、．]?\\s*(?=[（(]\\s*(?:19|20)\\d\\d)"
+          ],
+          "label_normalizer": "int",
+          "sub_batch_on_reset": true,
+          "answer_routing": "trailing_block",
+          "trailing_block_title_re": "^参考答案$",
+          "use_topic_key": true
+        },
+        {
+          "kind": "exercise_answer",
+          "unit_kind_override": "answer",
+          "scope": "title",
+          "scope_title_re": "^参考答案$",
+          "strict_label_re": "^\\s*(?P<label>\\d{1,2})\\s*[.、．]?\\s*【\\s*(?:解析|答案)\\s*】",
+          "tolerant_label_re": [
+            "^\\s*(?P<label>\\d{1,2})\\s*[.、．](?!\\d)\\s*(?=[A-D]|设|由|因为|选|解|如图|\\$)"
+          ],
+          "label_normalizer": "int",
+          "sub_batch_on_reset": true,
+          "answer_routing": "none"
+        }
+      ]
+    },
+    {
+      "family": "jieti_luoji",
+      "display_name": "高考数学XX解题逻辑系列（5本）",
+      "book_key_patterns": [
+        "高考数学XX解题逻辑/"
+      ],
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "aside_text", "vision_footnote"],
+      "line_noise": [
+        "^\\s*高考数学\\s*\\S{2,12}背后的解题逻辑\\s*$",
+        "^\\s*附录\\s*参考答案\\s*/?\\s*$",
+        "^\\s*\\d{1,3}\\s*$"
+      ],
+      "exclude_block_titles": "目录",
+      "trailing_answer_block_titles": "附录\\s*参考答案",
+      "appendix_part_re": "^\\s*第[一二三四五六七八九十]+部分[^\\n]{0,30}$",
+      "appendix_part_key_re": "第[一二三四五六七八九十]+部分",
+      "appendix_section_re": "^\\s*(?P<sec>(?:专题[一二三四五六七八九十]|第[一二三四五六七八九十]+章)[^\\n]{2,40})",
+      "appendix_topic_key_re": "(?:专题[一二三四五六七八九十]+|第[一二三四五六七八九十]+章)",
+      "macro_sections": [
+        {"name": "theory", "pattern": "^\\s*(?:一、\\s*(?:理论储备|技能储备|代数化)|二、\\s*换元与消元|储备[一二三四五])"},
+        {"name": "examples", "pattern": "^\\s*\\d*\\s*(?:二|三)、\\s*典例剖析\\s*$|^\\s*题型[一二三四五六七八九十\\d]+[：:]"},
+        {"name": "exercises", "pattern": "^\\s*(?:三|四)、\\s*强化训练\\s*$"}
+      ],
+      "section_break_re": "^\\s*(?:题型[一二三四五六七八九十\\d]+|题组\\s*\\d+|储备[一二三四五]|评注[：:]?)",
+      "question_types": [
+        {
+          "kind": "lead_example",
+          "scope": "macro_section:theory",
+          "exclude_scope_title_re": "附录\\s*参考答案",
+          "strict_label_re": "^\\s*(?P<label>(?:引例|示例)\\s*\\d+)(?!\\s*图)",
+          "tolerant_label_re": [],
+          "label_normalizer": "clean_str",
+          "answer_routing": "inline",
+          "inline_solution_re": "^\\s*(?:【?\\s*解析\\s*】?|解法[一二三123]|法[一二三])",
+          "inline_solution_after_stem_re": "^\\s*(?:解[:：]?|证明[:：]?)"
+        },
+        {
+          "kind": "example",
+          "scope": "macro_section:examples",
+          "exclude_scope_title_re": "附录\\s*参考答案",
+          "strict_label_re": "^\\s*(?P<label>例\\s*\\d{1,2})(?!\\s*图)\\s*(?:$|(?=已知|设|求|当|若|证明|讨论|[（(]\\s*(?:19|20)\\d\\d))",
+          "tolerant_label_re": [
+            "^\\s*[^\\n]{1,10}(?P<label>例\\s*\\d{1,2})(?!\\s*图)\\s*$"
+          ],
+          "label_normalizer": "prefix_example_int",
+          "answer_routing": "inline",
+          "inline_solution_re": "^\\s*(?:【?\\s*解析\\s*】?|解法[一二三123]|法[一二三]|分析[:：]?|[A-D]\\s*解析)",
+          "inline_solution_after_stem_re": "^\\s*(?:解[:：]?|证明[:：]?)"
+        },
+        {
+          "kind": "exercise",
+          "scope": "macro_section:exercises",
+          "exclude_scope_title_re": "附录\\s*参考答案",
+          "strict_label_re": "^\\s*(?P<label>[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮])\\s*(?=[（(]\\s*(?:19|20)\\d\\d|已知|设|若|求|讨论|证明|\\$)",
+          "tolerant_label_re": [
+            "^\\s*(?P<label>\\d{1,2})\\s*(?=[（(]\\s*(?:19|20)\\d\\d|已知|设|若|求|讨论|证明|\\$)"
+          ],
+          "fallback_stem_re": "^(?:[（(]\\s*(?:19|20)\\d\\d[^）)]*[）)]\\s*)?(?:已知函数|已知\\$|设函数|设\\$|若函数)",
+          "label_normalizer": "int_or_circled",
+          "answer_routing": "trailing_block",
+          "trailing_block_title_re": "附录\\s*参考答案",
+          "use_topic_key": true
+        },
+        {
+          "kind": "exercise_answer",
+          "unit_kind_override": "answer",
+          "scope": "title",
+          "scope_title_re": "附录\\s*参考答案",
+          "strict_label_re": "^\\s*(?P<label>[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮])(?=\\s*(?:[A-D]?\\s*解析|[（(]\\s*1\\s*[)）]|\\$?[-(\\[]|已知|设|由|因为|函数|求导|证明))",
+          "tolerant_label_re": [
+            "^\\s*(?P<label>\\d{1,2})(?=\\s*(?:[A-D]?\\s*解析|[（(]\\s*1\\s*[)）]|已知|设|由|因为|函数|求导|证明))"
+          ],
+          "subcase_exclude_re": "^\\s*[①②③④⑤]\\s*(?:当|若|因为|下面|下证|易得|此为|为什么|缩小|好看|原则)",
+          "label_normalizer": "int_or_circled",
+          "answer_routing": "none"
+        }
+      ]
+    },
+    {
+      "family": "yujia_daoshu",
+      "display_name": "育甲-导数解题技巧分类精讲（主书）",
+      "book_key_patterns": ["育甲-导数解题技巧分类精讲/导数解题技巧分类精讲-178"],
+      "companion_answer_book": "育甲-导数解题技巧分类精讲/导数解题技巧分类精讲-答案30",
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "vision_footnote"],
+      "line_noise": [
+        "^\\s*思维笔记\\s*(?:Siweibiji|Siweiliji)?\\s*$",
+        "^\\s*Siweibiji\\s*$",
+        "^\\s*\\d{1,3}\\s*$"
+      ],
+      "section_break_re": "^\\s*(?:要点提炼|解题方法剖析|典例剖析|巩固练习|实战演练)",
+      "question_types": [
+        {
+          "kind": "example",
+          "scope": "all",
+          "strict_label_re": "^\\s*(?P<label>例\\s*\\d{1,2})(?=\\s|[（(【$]|已知|设|若|在|过|求)",
+          "tolerant_label_re": [],
+          "label_normalizer": "prefix_example_int",
+          "answer_routing": "inline",
+          "inline_solution_re": "^\\s*(?:题目分析|参考解析|【\\s*(?:剖析|解析|详解|分析)\\s*】|方法[一二三])",
+          "inline_solution_after_stem_re": "^\\s*(?:解[:：]|证明[:：])"
+        },
+        {
+          "kind": "practice",
+          "scope": "all",
+          "strict_label_re": "^\\s*(?P<label>练\\s*\\d{1,2})(?=\\s|[（(【$]|已知|设|若|在|过|求|是|存在)",
+          "tolerant_label_re": [],
+          "label_normalizer": "prefix_lian_int",
+          "answer_routing": "companion_book"
+        }
+      ]
+    },
+    {
+      "family": "yujia_daoshu_ans",
+      "display_name": "育甲-导数解题技巧分类精讲（答案30）",
+      "book_key_patterns": ["育甲-导数解题技巧分类精讲/导数解题技巧分类精讲-答案30"],
+      "is_answer_book": true,
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "vision_footnote"],
+      "line_noise": ["^\\s*思维笔记.*$", "^\\s*\\d{1,3}\\s*$"],
+      "question_types": [
+        {
+          "kind": "practice_answer",
+          "unit_kind_override": "answer",
+          "scope": "all",
+          "strict_label_re": "^\\s*(?P<label>练\\s*\\d{1,2})(?=\\s|【|解析|分析|详解|解)",
+          "tolerant_label_re": [],
+          "label_normalizer": "prefix_lian_int",
+          "answer_routing": "none"
+        }
+      ]
+    },
+    {
+      "family": "yujia_yuanzhui",
+      "display_name": "育甲-圆锥曲线解题框架构建",
+      "book_key_patterns": ["育甲-圆锥曲线解题框架构建3.0/"],
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "vision_footnote"],
+      "line_noise": [
+        "^\\s*思维笔记\\s*(?:Siweibiji|Siweiliji)?\\s*$",
+        "^\\s*Siweibiji\\s*$",
+        "^\\s*\\d{1,3}\\s*$"
+      ],
+      "section_break_re": "^\\s*(?:要点提炼|解题方法剖析|典例剖析|方法总结|规律总结)",
+      "question_types": [
+        {
+          "kind": "example",
+          "scope": "all",
+          "strict_label_re": "^\\s*(?P<label>例\\s*\\d{1,2})(?=\\s|[（(【$]|已知|设|若|在|过|求)",
+          "tolerant_label_re": [
+            "^\\s*(?P<label>变式\\s*\\d+(?:[-—]\\d+)?)\\b"
+          ],
+          "label_normalizer": "clean_str",
+          "answer_routing": "inline",
+          "inline_solution_re": "^\\s*(?:题目分析|参考解析|【\\s*(?:剖析|解析|详解)\\s*】|方法[一二三])",
+          "inline_solution_after_stem_re": "^\\s*(?:解[:：]|证明[:：])"
+        }
+      ]
+    },
+    {
+      "family": "zhuan_2027_topic",
+      "display_name": "2027导数1/2 & 2027圆锥1/2",
+      "book_key_patterns": ["2027导数/", "2027圆锥曲线/"],
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "vision_footnote"],
+      "line_noise": ["^\\s*\\d?\\s*高中数学新思路.*$", "^\\s*\\d{1,3}\\s*$"],
+      "section_break_re": "^\\s*(?:知识点[一二三四五六七八九十\\d]+|\\d*考向[一二三四五六七八九十\\d]+|题型[一二三四五六七八九十\\d]+)",
+      "question_types": [
+        {
+          "kind": "example",
+          "scope": "all",
+          "strict_label_re": "^\\s*(?P<label>例\\s*\\d{1,2})\\b",
+          "tolerant_label_re": [
+            "^\\s*(?P<label>变式\\s*\\d+(?:[-—]\\d+)?)\\b"
+          ],
+          "label_normalizer": "clean_str",
+          "answer_routing": "inline",
+          "inline_solution_re": "^\\s*(?:【?\\s*解析\\s*】?|解法[一二三123]|答案[:：]?)",
+          "inline_solution_after_stem_re": "^\\s*(?:解[:：]|证明[:：])"
+        }
+      ]
+    },
+    {
+      "family": "peiyou_50",
+      "display_name": "新高考数学培优50讲-函数与导数",
+      "book_key_patterns": ["新高考数学培优50讲-函数与导数-390"],
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "vision_footnote"],
+      "line_noise": ["^\\s*\\d{1,3}\\s*$"],
+      "trailing_answer_block_titles": "^参考答案$",
+      "appendix_section_re": "^\\s*(?P<sec>训练\\s*\\d+)",
+      "appendix_topic_key_re": "训练\\s*\\d+",
+      "section_break_re": "^\\s*(?:研究密钥|探究总结|方法点拨|模型总结)",
+      "question_types": [
+        {
+          "kind": "example",
+          "scope": "all",
+          "exclude_scope_title_re": "^(?:训练\\s*\\d+|参考答案$)",
+          "strict_label_re": "^\\s*(?P<label>(?:例|变式)\\s*\\d+(?:[-—]\\d+)?)\\b",
+          "tolerant_label_re": [
+            "^\\s*(?P<label>例)\\s*\\$\\\\frac\\{1\\}\\{2\\}.*?(?=[已知设若求\\u4e00-\\u9fa5])"
+          ],
+          "label_normalizer": "clean_str",
+          "answer_routing": "inline",
+          "inline_solution_re": "^\\s*(?:【?\\s*解析\\s*】?|分析|解法[一二三123])",
+          "inline_solution_after_stem_re": "^\\s*(?:解[:：]|证明[:：])"
+        },
+        {
+          "kind": "exercise",
+          "scope": "title",
+          "scope_title_re": "^训练\\s*\\d+",
+          "strict_label_re": "^\\s*(?P<label>\\d{1,2})\\s*[.、．](?!\\d)",
+          "tolerant_label_re": [],
+          "label_normalizer": "int",
+          "answer_routing": "trailing_block",
+          "trailing_block_title_re": "^参考答案$",
+          "use_topic_key": true
+        },
+        {
+          "kind": "exercise_answer",
+          "unit_kind_override": "answer",
+          "scope": "title",
+          "scope_title_re": "^参考答案$",
+          "strict_label_re": "^\\s*(?P<label>\\d{1,2})\\s*[.、．]?\\s*【\\s*(?:解析|答案)\\s*】",
+          "tolerant_label_re": [
+            "^\\s*(?P<label>\\d{1,2})\\s*[.、．](?!\\d)"
+          ],
+          "label_normalizer": "int",
+          "answer_routing": "none"
+        }
+      ]
+    },
+    {
+      "family": "daoshu_tanmi",
+      "display_name": "×高考导数探秘",
+      "book_key_patterns": ["×高考导数探秘"],
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "vision_footnote"],
+      "line_noise": ["^\\s*\\d{1,3}\\s*$"],
+      "exclude_block_titles": "目录|前言|附录",
+      "trailing_answer_block_titles": "课后练习参考答案",
+      "appendix_section_re": "^\\s*(?P<sec>第\\s*\\d+\\s*讲参考答案)",
+      "appendix_topic_key_re": "第\\s*\\d+\\s*讲",
+      "macro_sections": [
+        {"name": "body", "pattern": "^\\s*\\d+\\.\\d+\\.\\d+"},
+        {"name": "exercises", "pattern": "^\\s*课后练习\\s*$"}
+      ],
+      "section_break_re": "^\\s*(?:定义\\s*\\d+\\.\\d+|总结)",
+      "question_types": [
+        {
+          "kind": "example",
+          "scope": "all",
+          "exclude_scope_title_re": "课后练习参考答案",
+          "strict_label_re": "^\\s*(?P<label>(?:真题\\s*\\d+\\.\\d+|例\\s*\\d*))\\s*(?=[（(已知设若求\\u4e00-\\u9fa5]|$)",
+          "tolerant_label_re": [],
+          "label_normalizer": "clean_str",
+          "answer_routing": "inline",
+          "inline_solution_re": "^\\s*(?:解答|【?\\s*解析\\s*】?|解法[一二三123])",
+          "inline_solution_after_stem_re": "^\\s*(?:解[:：]|证明[:：])"
+        },
+        {
+          "kind": "exercise",
+          "scope": "macro_section:exercises",
+          "exclude_scope_title_re": "课后练习参考答案",
+          "strict_label_re": "^\\s*(?P<label>练习\\s*\\d+|\\d{1,2}\\s*[.、．](?!\\d))",
+          "tolerant_label_re": [],
+          "label_normalizer": "int",
+          "answer_routing": "trailing_block",
+          "trailing_block_title_re": "课后练习参考答案",
+          "use_topic_key": true
+        },
+        {
+          "kind": "exercise_answer",
+          "unit_kind_override": "answer",
+          "scope": "title",
+          "scope_title_re": "课后练习参考答案",
+          "strict_label_re": "^\\s*(?P<label>练习\\s*\\d+)\\s*解答",
+          "tolerant_label_re": [
+            "^\\s*(?P<label>练习\\s*\\d+)\\b"
+          ],
+          "label_normalizer": "int",
+          "answer_routing": "none"
+        }
+      ]
+    },
+    {
+      "family": "genggao_gengmiao",
+      "display_name": "更高更妙的高中数学思想与方法(第16版)",
+      "book_key_patterns": ["更高更妙的高中数学思想与方法"],
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "vision_footnote"],
+      "line_noise": ["^\\s*\\d{1,3}\\s*$"],
+      "exclude_block_titles": "目录|前言|参考文献",
+      "section_break_re": "^\\s*(?:延伸拓展|点评|评注|小结)",
+      "question_types": [
+        {
+          "kind": "example",
+          "scope": "all",
+          "strict_label_re": "^\\s*【\\s*(?P<label>例\\s*\\d{1,2})\\s*】",
+          "tolerant_label_re": [
+            "^\\s*(?P<label>例\\s*\\d{1,2})\\s*(?=[（(已知设若如图])"
+          ],
+          "label_normalizer": "prefix_example_int",
+          "answer_routing": "inline",
+          "inline_solution_re": "^\\s*(?:讲解|【?\\s*解析\\s*】?|解法[一二三123])",
+          "inline_solution_after_stem_re": "^\\s*(?:解[:：]|证明[:：])"
+        }
+      ]
+    },
+    {
+      "family": "hexin_120",
+      "display_name": "高中数学核心解题技巧120讲",
+      "book_key_patterns": ["高中数学核心解题技巧120讲"],
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "vision_footnote"],
+      "line_noise": ["^\\s*\\d{1,3}\\s*$"],
+      "question_types": [
+        {
+          "kind": "example",
+          "scope": "all",
+          "strict_label_re": "^\\s*(?P<label>例\\s*\\d{1,2})(?=\\s|[（(【$]|已知|设|若|求|如图|在)",
+          "tolerant_label_re": [],
+          "label_normalizer": "prefix_example_int",
+          "answer_routing": "inline",
+          "inline_solution_re": "^\\s*(?:【?\\s*解析\\s*】?|解法[一二三123]|解题策略[:：])",
+          "inline_solution_after_stem_re": "^\\s*(?:解[:：]|证明[:：])"
+        }
+      ]
+    },
+    {
+      "family": "shenqi_yuanzhui",
+      "display_name": "神奇圆锥曲线统一定理新100与破招策略",
+      "book_key_patterns": ["神奇圆锥曲线统一定理"],
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "vision_footnote"],
+      "line_noise": ["^\\s*\\d{1,3}\\s*$"],
+      "question_types": [
+        {
+          "kind": "example",
+          "scope": "all",
+          "strict_label_re": "^\\s*(?P<label>(?:例\\s*\\d{1,2}|\\d{1,3}\\s*[.、．]))(?=\\s|[【（(]|如图|已知|设|过)",
+          "tolerant_label_re": [],
+          "label_normalizer": "clean_str",
+          "answer_routing": "inline",
+          "inline_solution_re": "^\\s*【\\s*(?:答案|解析|证明)\\s*】",
+          "inline_solution_after_stem_re": "^\\s*(?:证明[:：]|解[:：])"
+        }
+      ]
+    },
+    {
+      "family": "mingshi_dazhao",
+      "display_name": "名师大招册",
+      "book_key_patterns": ["名师大招册"],
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "vision_footnote"],
+      "line_noise": ["^\\s*\\d{1,3}\\s*$"],
+      "macro_sections": [
+        {"name": "intro", "pattern": "^\\s*大招解读\\s*$"},
+        {"name": "apply", "pattern": "^\\s*大招应用\\s*$"},
+        {"name": "practice", "pattern": "^\\s*练大招\\s*$"}
+      ],
+      "section_break_re": "^\\s*(?:坑神小课堂|坑神来避坑|大招解读)",
+      "question_types": [
+        {
+          "kind": "example",
+          "scope": "macro_section:apply",
+          "strict_label_re": "^\\s*(?P<label>大招示例\\s*\\d*)",
+          "tolerant_label_re": ["^\\s*(?P<label>例\\s*\\d{1,2})\\b"],
+          "label_normalizer": "clean_str",
+          "answer_routing": "inline",
+          "inline_solution_re": "^\\s*(?:【?\\s*解析\\s*】?|大招识别|方法[一二三])",
+          "inline_solution_after_stem_re": "^\\s*(?:解[:：]|证明[:：])"
+        },
+        {
+          "kind": "exercise",
+          "scope": "macro_section:practice",
+          "strict_label_re": "^\\s*(?P<label>\\d{1,2})\\s*[.、．](?!\\d)",
+          "tolerant_label_re": [],
+          "label_normalizer": "int",
+          "answer_routing": "inline",
+          "inline_solution_re": "^\\s*(?:【?\\s*解析\\s*】?|答案)",
+          "inline_solution_after_stem_re": "^\\s*(?:解[:：]|证明[:：])"
+        }
+      ]
+    },
+    {
+      "family": "bishuati_main",
+      "display_name": "2027高考必刷题数学/主书",
+      "book_key_patterns": ["2027高考必刷题数学/主书"],
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "vision_footnote"],
+      "line_noise": ["^\\s*\\d+分钟筑牢基础.*$", "^\\s*刷(?:基础|提升|综合|真题)\\s*$", "^\\s*\\d{1,3}\\s*$"],
+      "section_break_re": "^\\s*题型\\s*\\d+",
+      "question_types": [
+        {
+          "kind": "exam_question",
+          "scope": "all",
+          "strict_label_re": "^\\s*(?P<label>\\d{1,2})\\s*[.、．](?!\\d)\\s*(?=[\\u4e00-\\u9fa5A-Za-z\\[【（($\\\\])",
+          "tolerant_label_re": ["^\\s*(?P<label>\\d{1,2})\\s+(?=\\$?\\\\(?:xlongequal|xrightarrow|stackrel)|\\[【)"],
+          "label_normalizer": "int",
+          "answer_routing": "none"
+        }
+      ]
+    },
+    {
+      "family": "bishuati_kuangk",
+      "display_name": "2027高考必刷题数学/狂K重难点",
+      "book_key_patterns": ["2027高考必刷题数学/狂K重难点"],
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "vision_footnote"],
+      "line_noise": ["^\\s*(?:博主伴学|扫码获取|必刷打卡.*)\\s*$", "^\\s*\\d{1,3}\\s*$"],
+      "section_break_re": "^\\s*(?:重难点\\s*\\d+|题干特征|解题方法)",
+      "question_types": [
+        {
+          "kind": "example",
+          "scope": "all",
+          "strict_label_re": "^\\s*(?P<label>例\\s*\\d{1,2})(?=\\s|[\\u4e00-\\u9fa5\\[【（(]|$)",
+          "tolerant_label_re": [],
+          "label_normalizer": "prefix_example_int",
+          "answer_routing": "inline",
+          "inline_solution_re": "^\\s*(?:【?\\s*解析\\s*】?|解法[一二三123])",
+          "inline_solution_after_stem_re": "^\\s*(?:解[:：]|证明[:：])"
+        }
+      ]
+    },
+    {
+      "family": "zhishi_qingdan",
+      "display_name": "2025版 数学《高中知识清单》",
+      "book_key_patterns": ["高中知识清单"],
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "vision_footnote"],
+      "line_noise": ["^\\s*5\\.3科学备考\\s*$", "^\\s*\\d{1,3}\\s*$"],
+      "section_break_re": "^\\s*(?:必备知识清单|关键能力拓展|知识点|【指点迷津】|方法总结|规律总结)",
+      "question_types": [
+        {
+          "kind": "example",
+          "scope": "all",
+          "strict_label_re": "^\\s*(?P<label>例\\s*\\d{1,2})(?=\\s|[（(【$]|已知|设|若|求|判断|在)",
+          "tolerant_label_re": ["^\\s*(?P<label>典例\\s*\\d{1,2})(?=\\s|[（(【$])"],
+          "label_normalizer": "prefix_example_int",
+          "answer_routing": "inline",
+          "inline_solution_re": "^\\s*(?:【?\\s*解析\\s*】?|解法[一二三123])",
+          "inline_solution_after_stem_re": "^\\s*(?:解[:：]|证明[:：]|答案\\s*\\S)"
+        }
+      ]
+    },
+    {
+      "family": "zhenti_jingbian",
+      "display_name": "浙大优学《高考数学全国卷真题精编》",
+      "book_key_patterns": ["高考试题精编/"],
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "vision_footnote"],
+      "line_noise": ["^\\s*\\d{1,3}\\s*$"],
+      "section_break_re": "^\\s*(?:题组[一二三四五六七八九十\\d]+|研究路径[:：])",
+      "question_types": [
+        {
+          "kind": "exam_question",
+          "scope": "all",
+          "strict_label_re": "^\\s*(?P<label>题\\s*\\d{1,3})(?=\\s|[（(])",
+          "tolerant_label_re": ["^\\s*(?P<label>\\d{1,2})\\s*[.、．](?=\\s*[（(]\\s*(?:19|20)\\d\\d)"],
+          "label_normalizer": "int",
+          "answer_routing": "none"
+        }
+      ]
+    },
+    {
+      "family": "jiao_cai_quan_jie",
+      "display_name": "薛金星教材全解系列（9本）",
+      "book_key_patterns": ["薛金星教材全解-"],
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "vision_footnote"],
+      "line_noise": ["^\\s*\\d{1,3}\\s*$"],
+      "section_break_re": "^\\s*(?:知识点[一二三四五六七八九十\\d]+|教材内容全解|题型[一二三四五六七八九十\\d]+|方法总结|考点微课|目标导航)",
+      "question_types": [
+        {
+          "kind": "example",
+          "scope": "all",
+          "strict_label_re": "^\\s*(?P<label>(?:示例|例\\s*\\d{1,2}))(?=\\s|[（(\\[【]|已知|设|若|求|判断|在)",
+          "tolerant_label_re": [
+            "^\\s*(?P<label>\\d{1,2}-\\d{1,2})\\s*(?=[（(\\[【]|已知|设|若|求|在)"
+          ],
+          "label_normalizer": "clean_str",
+          "answer_routing": "inline",
+          "inline_solution_re": "^\\s*(?:【?\\s*解析\\s*】?|答案\\s*\\S)",
+          "inline_solution_after_stem_re": "^\\s*(?:解[:：(（]|证明[:：])"
+        }
+      ]
+    },
+    {
+      "family": "jiaocan_textbook",
+      "display_name": "教材与教师用书系列（12本）",
+      "book_key_patterns": [
+        "人教B版教师用书/",
+        "高中人教数学A版教材/"
+      ],
+      "drop_block_labels": ["header", "footer", "header_image", "footer_image", "number", "vision_footnote"],
+      "line_noise": ["^\\s*人民教育出版社\\s*$", "^\\s*\\d{1,3}\\s*$"],
+      "exclude_block_titles": "封面与目录|目录",
+      "macro_sections": [
+        {"name": "prose", "pattern": "^\\s*(?:一、课标要求|二、|三、|\\d+\\.\\d+\\.\\d+)"},
+        {"name": "practice", "pattern": "^\\s*(?:练习|习题\\s*\\d+\\.\\d+|复习参考题)\\s*$"}
+      ],
+      "section_break_re": "^\\s*(?:一、课标要求与说明|教学建议|思考与讨论|探究与发现)",
+      "question_types": [
+        {
+          "kind": "example",
+          "scope": "all",
+          "strict_label_re": "^\\s*(?P<label>(?:例\\s*\\d{1,2}|问题\\s*\\d+))(?=\\s|[（(]|已知|设|从|某|如图)",
+          "tolerant_label_re": [],
+          "label_normalizer": "clean_str",
+          "answer_routing": "inline",
+          "inline_solution_re": "^\\s*(?:【?\\s*解析\\s*】?|分析[:：]?|答[:：])",
+          "inline_solution_after_stem_re": "^\\s*(?:解[:：]|证明[:：])"
+        },
+        {
+          "kind": "exercise",
+          "scope": "macro_section:practice",
+          "strict_label_re": "^\\s*(?P<label>\\d{1,2})\\s*[.、．](?!\\d)",
+          "tolerant_label_re": [],
+          "label_normalizer": "int",
+          "answer_routing": "none"
+        }
+      ]
+    }
+  ]
+}

@@ -36,7 +36,28 @@ try {
         [void]$oe.AppendChild($t); [void]$title.AppendChild($oe); [void]$page.AppendChild($title)
         Add-Type -AssemblyName System.Drawing
         $y = 90.0
+        $index = 0
         foreach ($imagePath in $request.images) {
+            $part = $request.layout[$index]
+            $index++
+            if ($part.link) {
+                $outline = $xml.CreateElement('one','Outline',$uri)
+                $pos = $xml.CreateElement('one','Position',$uri)
+                $pos.SetAttribute('x','36')
+                $pos.SetAttribute('y',$y.ToString([Globalization.CultureInfo]::InvariantCulture))
+                [void]$outline.AppendChild($pos)
+                $children = $xml.CreateElement('one','OEChildren',$uri)
+                $line = $xml.CreateElement('one','OE',$uri)
+                $text = $xml.CreateElement('one','T',$uri)
+                $caption = [System.Net.WebUtility]::HtmlEncode([string]$part.caption)
+                $url = [System.Net.WebUtility]::HtmlEncode([string]$part.link)
+                [void]$text.AppendChild($xml.CreateCDataSection(('<a href="{0}">{1}</a>' -f $url,$caption)))
+                [void]$line.AppendChild($text)
+                [void]$children.AppendChild($line)
+                [void]$outline.AppendChild($children)
+                [void]$page.AppendChild($outline)
+                $y += 30
+            }
             $bitmap = [System.Drawing.Image]::FromFile($imagePath)
             try { $height = 560.0 * $bitmap.Height / $bitmap.Width } finally { $bitmap.Dispose() }
             $image = $xml.CreateElement('one', 'Image', $uri)
@@ -49,12 +70,28 @@ try {
             $data.InnerText = [Convert]::ToBase64String([IO.File]::ReadAllBytes($imagePath))
             [void]$image.AppendChild($position); [void]$image.AppendChild($size); [void]$image.AppendChild($data)
             [void]$page.AppendChild($image)
-            $y += $height + 24
+            $y += $height + [double]$part.gap
         }
         $one.UpdatePageContent($xml.OuterXml)
     }
-    if ($pageId) { $one.NavigateTo($pageId, '', $false) }
-    @{ok=$true; one_path=$path; page_id=$pageId} | ConvertTo-Json -Compress
+    $focused = $false
+    if ($pageId -and $request.focus) {
+        try {
+            $raw = ''
+            $one.GetPageContent($pageId, [ref]$raw, 0)
+            [xml]$doc = $raw
+            foreach ($outline in $doc.SelectNodes('//one:Outline', $ns)) {
+                $html = [System.Net.WebUtility]::HtmlDecode($outline.InnerText)
+                if ($outline.objectID -and $html.Contains(('href="{0}"' -f $request.focus))) {
+                    $one.NavigateTo($pageId, [string]$outline.objectID, $false)
+                    $focused = $true
+                    break
+                }
+            }
+        } catch { $focused = $false }
+    }
+    if ($pageId -and -not $focused) { $one.NavigateTo($pageId, '', $false) }
+    @{ok=$true; one_path=$path; page_id=$pageId; focused=$focused} | ConvertTo-Json -Compress
 } catch {
     @{ok=$false; available=$false; error=('桌面 OneNote 不可用或操作失败：' + $_.Exception.Message)} | ConvertTo-Json -Compress
     exit 1

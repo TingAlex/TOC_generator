@@ -5,6 +5,18 @@ from tocgen import library, onenote_blocks as on, split_plan
 
 
 class OneNoteTests(SyntheticBase):
+    def test_focus_matches_rendered_link_and_rejects_wrong_page(self):
+        from urllib.parse import parse_qs,urlparse
+        block=library._block(self.key,'003')[1]
+        n=block['page_count']
+        url=on._focus_link(self.key,block,n)
+        self.assertEqual(parse_qs(urlparse(url).query),
+                         dict(book=[self.key],block=[block['block_uid']],page=[str(n)]))
+        with patch.object(on,'_bridge') as bridge:
+            with self.assertRaises(ValueError):
+                on.bind_and_open(self.key,'003',page=n+1)
+            bridge.assert_not_called()
+
     def test_create_reuse_unbind_preserves_file(self):
         calls = []
         def bridge(action, **payload):
@@ -85,7 +97,7 @@ class OneNoteTests(SyntheticBase):
 
     def test_unavailable_exports_pdf(self):
         with patch.object(on, '_bridge', side_effect=on.OneNoteUnavailable('桌面 OneNote 不可用')):
-            self.assertFalse(on.available())
+            self.assertFalse(on.available(refresh=True))
             with self.assertRaises(on.OneNoteUnavailable) as exc:
                 on.bind_and_open(self.key, '003')
             self.assertTrue(Path(exc.exception.pdf_path).is_file())
@@ -105,12 +117,33 @@ class OneNoteTests(SyntheticBase):
     def test_abnormal_bridge_response(self):
         for code, text in ((1, '{"ok":true,"available":true}'), (0, 'null')):
             with patch.object(on.subprocess, 'run', return_value=on.subprocess.CompletedProcess([], code, text, '')):
-                self.assertFalse(on.available())
+                self.assertFalse(on.available(refresh=True))
 
     def test_sta_bridge_arguments(self):
         import subprocess
         with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '{"ok":true,"available":true}', '')) as run:
-            self.assertTrue(on.available())
+            self.assertTrue(on.available(refresh=True))
             self.assertIn('-STA', run.call_args.args[0])
         with patch.object(subprocess, 'run', side_effect=FileNotFoundError('powershell')):
-            self.assertFalse(on.available())
+            self.assertFalse(on.available(refresh=True))
+
+    def test_pages_and_verified_cross_book_answers(self):
+        from tocgen import expert_db
+        block=dict(block_id='003',block_uid='blk_a',pdf_start=5,printed_start=2,page_count=2)
+        remote=dict(block_id='006',pdf_start=11,page_count=1)
+        answer=dict(ans_book_key='answer',ans_unit_id='answer-a',ans_block_id='006',
+                    ans_page=1,ans_book_title='配套答案',ans_regions=[dict(rel_page=1,pdf_page=11)])
+        item=dict(review_status='confirmed',matched_answer=answer,regions=[dict(rel_page=1,pdf_page=5)],label='练习 1')
+        rows=[dict(item,review_status='suspect',matched_answer=dict(answer,ans_unit_id='bad')),
+              dict(item,regions=[dict(rel_page=2,pdf_page=7)],matched_answer=dict(answer,ans_unit_id='misaligned')),
+              item,item]
+        with patch.object(expert_db,'qa_review_book',return_value=dict(items=rows,total=len(rows))), \
+             patch.object(library,'_block',return_value=('answer',remote,[])), \
+             patch.object(library,'render_block_page',side_effect=[b'page1',b'page2']), \
+             patch.object(library,'render_unit_image',return_value=b'answer') as render:
+            images,layout=on._study_images(self.key,block,self.tmp.name)
+        self.assertEqual([Path(i).read_bytes() for i in images],[b'page1',b'answer',b'page2'])
+        render.assert_called_once_with('answer-a',dpi=150)
+        self.assertIn('book=answer',layout[1]['link'])
+        self.assertIn('page=2',layout[2]['link'])
+        self.assertGreater(layout[0]['gap'],100)

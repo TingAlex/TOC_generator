@@ -453,14 +453,14 @@ class ReviewApp:
             self._registry_cache = (cache_key, registry.load())
         return self._registry_cache[1].get(paths.book_key(book), {}).get("offset", 0) or 0
 
-    def _get_pdf_meta(self, source: Path) -> tuple[int, tuple[tuple[float, float], ...]]:
+    def _get_pdf_meta(self, source: Path) -> tuple[int, list[tuple[float, float] | None]]:
         stat = source.stat()
         key = (str(source.resolve()), stat.st_mtime_ns, stat.st_size)
         if key in self._pdf_meta:
             self._pdf_meta.move_to_end(key)
             return self._pdf_meta[key]
         with fitz.open(source) as doc:
-            sizes = tuple((p.rect.width, p.rect.height) for p in doc)
+            sizes = [None] * len(doc)
         meta = (len(sizes), sizes)
         self._pdf_meta[key] = meta
         while len(self._pdf_meta) > 128:
@@ -474,6 +474,41 @@ class ReviewApp:
                     confirmed=sum(p["confirmed"] for p in pages),
                     noted=sum(bool(p["note"]) for p in pages), new_pages=sum(p["is_new"] for p in pages),
                     has_plan=paths.split_plan_path(detail["book"]).exists())
+
+    def review_starts(self, book):
+        with self.lock:
+            detail = self.book(book, migrate=False)
+            if detail["pages"] or detail["status"] == "archived":
+                raise ValueError("仅用于没有待审边界的未归档书籍")
+            f = paths.boundaries_dir(book) / "review_pages.json"
+            state = _json_file(f)
+            state.update(review_all_starts=True, book_status=None, version=2)
+            _atomic_write(f, _json(state))
+            return self.book(book)
+
+    def quick_books(self):
+        # Existing review snapshots avoid opening every PDF on the home screen.
+        books = []
+        for key in paths.iter_work_books():
+            try:
+                state = _json_file(paths.boundaries_dir(key) / "review_pages.json")
+                if not state or state.get("review_all_starts") or not paths.source_pdf(key).is_file():
+                    books.append(self.summary(self.book(key, migrate=False)))
+                    continue
+                pages = list(state.get("pages", {}).values())
+                confirmed = sum(bool(p.get("confirmed")) for p in pages)
+                status = state.get("book_status") or ("in_progress" if confirmed else "not_started")
+                # Historical pages survive TOC edits. Only live boundaries require review.
+                if status == "done" and (confirmed < len(pages) or
+                        len({v[0] for v in state.get("done_keys", [])}) != len(pages)):
+                    books.append(self.summary(self.book(key, migrate=False)))
+                    continue
+                books.append(dict(book=key, status=status, pages=len(pages), confirmed=confirmed,
+                    noted=sum(bool(p.get("note")) for p in pages), new_pages=0,
+                    has_plan=paths.split_plan_path(key).exists()))
+            except FileNotFoundError:
+                continue
+        return dict(data_dir=str(paths.data_dir()), books=books)
 
     def books(self):
         with self.lock:
@@ -512,8 +547,11 @@ class ReviewApp:
             pages, page_toc, groups = [], {}, OrderedDict()
             total, sizes = self._get_pdf_meta(paths.source_pdf(book))
             overlap_now = split.load_boundary_overlap(book)
+            candidates = overlap_now | removed
+            if state.get("review_all_starts"):
+                candidates.update((e["page"], e["title"]) for e in entries)
             items = boundary.compute_mask_boundaries(entries, offset, total,
-                                                     overlap_now | removed,
+                                                     candidates,
                                                      skip_same_page_parent=not from_plan)
             extend_prev = overlap_now | {k for k, s in masks.items() if s.exclude_next}
             emitted = boundary._emitted_entries(entries, skip_same_page_parent=not from_plan)
@@ -537,6 +575,12 @@ class ReviewApp:
             done_keys = {tuple(k) for k in state.get("done_keys", [])}
             for item in items:
                 groups.setdefault(item["pdf_page"], []).append(item)
+            missing = [n for n in groups if sizes[n-1] is None]
+            if missing:
+                with fitz.open(paths.source_pdf(book)) as doc:
+                    for n in missing:
+                        rect = doc[n-1].rect
+                        sizes[n-1] = (rect.width, rect.height)
             for pdf_page, bs in groups.items():
                 pw, ph = sizes[pdf_page - 1]
                 landscape = pw > ph * 1.15
@@ -667,9 +711,21 @@ class ReviewApp:
         for p in detail["pages"]:
             geo, bs = p["geometry"], p["boundaries"]
             first = (bs[0]["page"], bs[0]["title"])
+            if state.get("review_all_starts") and first not in overlap | removed and first not in expected:
+                if touched != p["pdf_page"] and not p["confirmed"]:
+                    if p["note"]:
+                        state.setdefault("pages", {})[str(p["pdf_page"])] = dict(
+                            geometry=deepcopy(geo), confirmed=False, note=p["note"])
+                    continue
+                if p["confirmed"]:
+                    touched_here = True
+                else:
+                    touched_here = touched == p["pdf_page"]
+            else:
+                touched_here = touched == p["pdf_page"]
             # Only explicitly edited geometry changes sharing. Loading a legacy
             # skipped page or confirming its note must not silently change overlap.
-            if touched == p["pdf_page"] and not bs[0]["same_page"]:
+            if touched_here and not bs[0]["same_page"]:
                 if 0 not in effective_owners(geo, len(bs), p["landscape"]):
                     overlap.discard(first)
                     removed.add(first)
@@ -840,7 +896,7 @@ def make_handler(app: ReviewApp):
                 if url.path in ("/", "/index.html") and _static_file("/index.html"):
                     self.respond(200, HTML_PATH.read_bytes(), _STATIC_TYPES[".html"], cached=False)
                 elif url.path == "/api/books":
-                    self.json_response(200, app.books())
+                    self.json_response(200, app.quick_books() if query.get("quick")==["1"] else app.books())
                 elif url.path == "/api/notes":
                     self.json_response(200, app.notes())
                 elif url.path == "/api/book":
@@ -873,13 +929,13 @@ def make_handler(app: ReviewApp):
                     self.json_response(403, dict(error="不接受跨站写入"))
                     return
                 action = urlsplit(self.path).path.removeprefix("/api/")
-                if action not in {"save-page", "reset-page", "book-status", "split-plan"}:
+                if action not in {"save-page", "reset-page", "book-status", "split-plan", "review-starts"}:
                     self.json_response(404, dict(error="未找到接口"))
                     return
                 data = _http.read_json(self)
                 if data is None:
                     return
-                self.json_response(200, app.save_split_plan(data) if action == "split-plan"
+                self.json_response(200, app.review_starts(data["book"]) if action == "review-starts" else app.save_split_plan(data) if action == "split-plan"
                                    else app.update(action, data))
             except FileNotFoundError as e:
                 self.json_response(404, dict(error=str(e)))

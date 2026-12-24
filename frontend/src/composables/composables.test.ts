@@ -11,6 +11,7 @@ vi.useFakeTimers()
 backend()
 scope=effectScope();a=scope.run(createWorkbench)!
 await a.init()
+await a.switchView('mask')
 })
 afterEach(()=>{scope.stop();vi.useRealTimers();vi.unstubAllGlobals()})
 it('debounces at 500 ms, serializes revisions and discards stale responses',async()=>{

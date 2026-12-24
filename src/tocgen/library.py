@@ -14,8 +14,18 @@ _PAGE_CACHE = OrderedDict()
 _UNIT_IMAGE_CACHE = OrderedDict()
 _DETAIL_CACHE = OrderedDict()
 _REGISTRY_CACHE = OrderedDict()
-PAGE_CACHE_SIZE = 64
-PAGE_CACHE_BYTES = 64 * 1024 * 1024
+PAGE_CACHE_SIZE = 256
+PAGE_CACHE_BYTES = 256 * 1024 * 1024
+
+
+def invalidate_unit_cache(unit_id: str | None = None):
+    with _LOCK:
+        if unit_id is None:
+            _UNIT_IMAGE_CACHE.clear()
+            return
+        drop = [k for k in _UNIT_IMAGE_CACHE if isinstance(k, tuple) and k and isinstance(k[0], tuple) and len(k[0]) >= 2 and k[0][1] == unit_id]
+        for k in drop:
+            _UNIT_IMAGE_CACHE.pop(k, None)
 
 
 def make_block_uid(book_key: str, printed_page: int, title: str, occ: int = 0) -> str:
@@ -235,50 +245,79 @@ def _apply(doc, b, masks):
         split._mask_boundary_page(doc[-1], masks[i, 'end'], 'pdf1_last')
 
 
-def render_block_page(book_key: str, block_id: str, rel_page: int, *, dpi: int = 144) -> bytes:
+def render_block_page(book_key: str, block_id: str, rel_page: int, *, original=False, dpi: int = 144) -> bytes:
     if type(dpi) is not int or not 36 <= dpi <= 220:
         raise ValueError('dpi 须为 36..220 的整数')
     with _LOCK:
         key, b, masks = _block(book_key, block_id)
+        if original:
+            masks = {}
         if type(rel_page) is not int or not 1 <= rel_page <= b['page_count']:
             raise ValueError('块内页码越界')
-        cache_key = (key, b['block_uid'], rel_page, dpi, _signature(key))
+        cache_key = (key, b['block_uid'], rel_page, dpi, original, _signature(key))
         if cache_key in _PAGE_CACHE:
             _PAGE_CACHE.move_to_end(cache_key)
             return _PAGE_CACHE[cache_key]
-        with fitz.open(paths.source_pdf(key)) as src, fitz.open() as tmp:
+        with fitz.open(paths.source_pdf(key)) as src:
             n = b['pdf_start'] + rel_page - 2
-            tmp.insert_pdf(src, from_page=n, to_page=n)
             idx = b['seq'] - 1
-            if rel_page == 1 and (idx, 'start') in masks:
-                split._mask_boundary_page(tmp[0], masks[idx, 'start'], 'pdf2_first')
-            if rel_page == b['page_count'] and (idx, 'end') in masks:
-                split._mask_boundary_page(tmp[0], masks[idx, 'end'], 'pdf1_last')
-            png = tmp[0].get_pixmap(dpi=dpi, alpha=False).tobytes('png')
+            need_start = rel_page == 1 and (idx, 'start') in masks
+            need_end = rel_page == b['page_count'] and (idx, 'end') in masks
+            if not need_start and not need_end:
+                png = src[n].get_pixmap(dpi=dpi, alpha=False).tobytes('png')
+            else:
+                with fitz.open() as tmp:
+                    tmp.insert_pdf(src, from_page=n, to_page=n)
+                    if need_start:
+                        split._mask_boundary_page(tmp[0], masks[idx, 'start'], 'pdf2_first')
+                    if need_end:
+                        split._mask_boundary_page(tmp[0], masks[idx, 'end'], 'pdf1_last')
+                    png = tmp[0].get_pixmap(dpi=dpi, alpha=False).tobytes('png')
         _PAGE_CACHE[cache_key] = png
         while len(_PAGE_CACHE) > PAGE_CACHE_SIZE or sum(map(len, _PAGE_CACHE.values())) > PAGE_CACHE_BYTES:
             _PAGE_CACHE.popitem(last=False)
         return png
 
 
-def render_unit_image(unit_id: str, *, dpi: int = 180) -> bytes:
-    """Render cropped and vertically stitched PNG for a logical question/answer unit."""
+def _readable_unit_rect(page, bbox):
+    """Extend OCR edges to nearby whitespace without changing manual selections."""
+    width, height = page.rect.width, page.rect.height
+    left = max(0, bbox[0] - .01) * width
+    right = min(1, bbox[2] + .01) * width
+    def edge(y, direction):
+        end = min(height, max(0, y + direction * height * .02))
+        strip = fitz.Rect(left, min(y, end), right, max(y, end))
+        if strip.is_empty:
+            return y
+        pix = page.get_pixmap(clip=strip, colorspace=fitz.csGRAY, dpi=108, alpha=False)
+        data = pix.samples
+        blank = 0
+        for n in range(pix.height):
+            row = n if direction > 0 else pix.height - n - 1
+            line = data[row * pix.stride:(row + 1) * pix.stride]
+            blank = blank + 1 if sum(v < 195 for v in line) <= 2 else 0
+            if blank >= 6:
+                return y + direction * (n - 2) / 1.5
+        return y + direction * min(abs(end-y), height * .0025)
+    return fitz.Rect(left, edge(bbox[1]*height,-1), right, edge(bbox[3]*height,1)) & page.rect
+
+
+def _render_regions_png(book_key: str, block_id: str, regions: list[dict], *, dpi: int = 180, cache_key=None) -> bytes:
+    """Render cropped and vertically stitched PNG for a list of normalized regions."""
     if type(dpi) is not int or not 72 <= dpi <= 240:
         raise ValueError('dpi 须为 72..240 的整数')
-    from . import expert_db
-    unit = expert_db.get_unit(unit_id)
-    if unit is None or not unit.get('regions'):
-        raise FileNotFoundError('逻辑题块不存在或暂无区域坐标')
+    if not regions:
+        raise FileNotFoundError('暂无区域坐标')
     with _LOCK:
-        key, b, masks = _block(unit['book_key'], unit['block_id'])
-        cache_key = (unit_id, dpi, _signature(key), unit.get('updated_at'))
-        if cache_key in _UNIT_IMAGE_CACHE:
-            _UNIT_IMAGE_CACHE.move_to_end(cache_key)
-            return _UNIT_IMAGE_CACHE[cache_key]
+        key, b, masks = _block(book_key, block_id)
+        full_key = (cache_key, dpi, _signature(key)) if cache_key is not None else None
+        if full_key is not None and full_key in _UNIT_IMAGE_CACHE:
+            _UNIT_IMAGE_CACHE.move_to_end(full_key)
+            return _UNIT_IMAGE_CACHE[full_key]
         crops = []
         with fitz.open(paths.source_pdf(key)) as src:
             idx = b['seq'] - 1
-            for reg in unit['regions']:
+            for reg in regions:
                 rel_page = int(reg['rel_page'])
                 if not 1 <= rel_page <= b['page_count']:
                     continue
@@ -293,18 +332,12 @@ def render_unit_image(unit_id: str, *, dpi: int = 180) -> bytes:
                         split._mask_boundary_page(page, masks[idx, 'start'], 'pdf2_first')
                     if rel_page == b['page_count'] and (idx, 'end') in masks:
                         split._mask_boundary_page(page, masks[idx, 'end'], 'pdf1_last')
-                    r = page.rect
-                    x0 = max(0.0, bbox[0] - 0.010)
-                    y0 = max(0.0, bbox[1] - 0.0025)
-                    x1 = min(1.0, bbox[2] + 0.010)
-                    y1 = min(1.0, bbox[3] + 0.0025)
-                    clip = fitz.Rect(r.x0 + r.width * x0, r.y0 + r.height * y0,
-                                     r.x0 + r.width * x1, r.y0 + r.height * y1)
+                    clip = _readable_unit_rect(page, bbox)
                     if clip.width <= 1 or clip.height <= 1:
                         continue
                     crops.append(page.get_pixmap(clip=clip, dpi=dpi, alpha=False))
         if not crops:
-            raise FileNotFoundError('逻辑题块区域无效')
+            raise FileNotFoundError('逻辑区域无效')
         if len(crops) == 1:
             png = crops[0].tobytes('png')
         else:
@@ -322,10 +355,52 @@ def render_unit_image(unit_id: str, *, dpi: int = 180) -> bytes:
                     cpage.insert_image(fitz.Rect(margin, y, margin + cp.width, y + cp.height), pixmap=cp)
                     y += cp.height + gap
                 png = cpage.get_pixmap(dpi=72, alpha=False).tobytes('png')
-        _UNIT_IMAGE_CACHE[cache_key] = png
-        while len(_UNIT_IMAGE_CACHE) > PAGE_CACHE_SIZE or sum(map(len, _UNIT_IMAGE_CACHE.values())) > PAGE_CACHE_BYTES:
-            _UNIT_IMAGE_CACHE.popitem(last=False)
+        if full_key is not None:
+            _UNIT_IMAGE_CACHE[full_key] = png
+            while len(_UNIT_IMAGE_CACHE) > PAGE_CACHE_SIZE or sum(map(len, _UNIT_IMAGE_CACHE.values())) > PAGE_CACHE_BYTES:
+                _UNIT_IMAGE_CACHE.popitem(last=False)
         return png
+
+
+def render_unit_image(unit_id: str, *, dpi: int = 180) -> bytes:
+    """Render cropped and vertically stitched PNG for a logical question/answer unit."""
+    from . import expert_db
+    unit = expert_db.get_unit(unit_id)
+    if unit is None or not unit.get('regions'):
+        raise FileNotFoundError('逻辑题块不存在或暂无区域坐标')
+    return _render_regions_png(
+        unit['book_key'],
+        unit['block_id'],
+        unit['regions'],
+        dpi=dpi,
+        cache_key=('unit', unit_id, unit.get('updated_at')),
+    )
+
+
+def render_chunk_image(chunk_id: str, *, dpi: int = 180, part_role: str | None = None) -> bytes:
+    """Render cropped and vertically stitched PNG for a logical chunk (or one part role)."""
+    from . import expert_db
+    chunk = expert_db.get_chunk(chunk_id)
+    if chunk is None:
+        raise FileNotFoundError('逻辑组块不存在')
+    regions = chunk.get('regions') or []
+    if part_role:
+        part_regs = []
+        for p in chunk.get('parts') or []:
+            if p.get('role') == part_role:
+                part_regs.extend(p.get('regions') or [])
+        if not part_regs:
+            raise FileNotFoundError(f'组块内不含 {part_role} 子区域')
+        regions = part_regs
+    if not regions:
+        raise FileNotFoundError('逻辑组块暂无区域坐标')
+    return _render_regions_png(
+        chunk['book_key'],
+        chunk['block_id'],
+        regions,
+        dpi=dpi,
+        cache_key=('chunk', chunk_id, part_role or '', chunk.get('updated_at')),
+    )
 
 
 def export_block_pdf(book_key: str, block_id: str, out_path: Path | None = None) -> dict:
@@ -510,6 +585,225 @@ def expand_query(query, topic_hint=None):
     return details['expanded_terms'], details['detected_topics']
 
 
+def _build_split_tokens(q_compact: str) -> list[str]:
+    if len(q_compact) < 4 or not re.search(r'[\u4e00-\u9fff]', q_compact):
+        return []
+    tokens = [q_compact[i:i + 2] for i in range(0, len(q_compact) - 1, 2)]
+    if len(q_compact) % 2 == 1:
+        tokens.append(q_compact[-2:])
+    return list(dict.fromkeys(tokens))
+
+
+def _is_tight_subseq(q_compact: str, text_compact: str) -> bool:
+    if not (2 <= len(q_compact) <= 12) or not text_compact:
+        return False
+    max_span = max(len(q_compact) * 4, len(q_compact) + 6)
+    first_char = q_compact[0]
+    start = text_compact.find(first_char)
+    while start != -1:
+        pos = start
+        matched = True
+        for ch in q_compact[1:]:
+            nxt = text_compact.find(ch, pos + 1)
+            if nxt == -1 or nxt - start + 1 > max_span:
+                matched = False
+                break
+            pos = nxt
+        if matched:
+            return True
+        start = text_compact.find(first_char, start + 1)
+    return False
+
+
+def _match_toc_entry(
+    title: str,
+    toc_path: list[str],
+    q_raw: str,
+    q_compact: str,
+    explicit_tokens: list[str],
+    split_tokens: list[str],
+) -> tuple[int, str, list[str]] | None:
+    t_low = title.lower()
+    t_compact = re.sub(r'\s+', '', t_low)
+    p_low = ' / '.join(toc_path).lower()
+    p_compact = re.sub(r'\s+', '', p_low)
+
+    if q_compact and q_compact in t_compact:
+        return (100, 'exact', [q_raw])
+    if q_compact and q_compact in p_compact:
+        return (80, 'exact', [q_raw])
+
+    if len(explicit_tokens) >= 2:
+        if all(tok in t_low for tok in explicit_tokens):
+            return (75, 'tokens', explicit_tokens)
+        if all(tok in p_low for tok in explicit_tokens):
+            return (60, 'tokens', explicit_tokens)
+
+    if len(explicit_tokens) == 1 and len(split_tokens) >= 2:
+        if all(tok in t_low for tok in split_tokens):
+            return (65, 'split', split_tokens)
+        if all(tok in p_low for tok in split_tokens):
+            return (50, 'split', split_tokens)
+
+    if _is_tight_subseq(q_compact, t_compact):
+        return (35, 'subseq', list(dict.fromkeys(q_compact)))
+
+    return None
+
+
+def search_toc(query: str, *, study=False, book_key: str | None = None, limit: int = 120) -> dict:
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError('须提供目录搜索关键词')
+    if type(limit) is not int or not 1 <= limit <= 500:
+        raise ValueError('limit 须为 1..500 的整数')
+
+    q_raw = query.strip()
+    terms = []
+    if study:
+        from .study import interpret, page_matches, category
+        terms = interpret(q_raw)
+        q_raw = terms[0]
+    q_low = q_raw.lower()
+    q_compact = re.sub(r'[\s,，、;；·/|]+', '', q_low)
+    if not q_compact:
+        raise ValueError('须提供目录搜索关键词')
+    explicit_tokens = [t for t in re.split(r'[\s,，、;；·/|]+', q_low) if t]
+    split_tokens = _build_split_tokens(q_compact) if len(explicit_tokens) == 1 else []
+
+    from . import onenote_blocks
+    target_books = [_book(book_key)] if book_key else catalog.active_books()
+    data = catalog.load_catalog()
+    all_bindings = onenote_blocks.load_bindings()
+
+    hits = []
+    unavailable_books = []
+
+    pages = page_matches(terms, target_books) if study else {}
+    for key in target_books:
+        profile = data['books'].get(key)
+        raw_toc = None
+        if profile is None:
+            raw_toc = toc.load_file(paths.toc_parsed_path(key))
+            profile = catalog.infer_book_profile(key, raw_toc)
+        try:
+            blocks, toc_items, _ = _layout(key)
+            block_by_id = {b['block_id']: b for b in blocks}
+            matched_bindings, _ = _match_book_bindings(key, blocks, all_bindings)
+        except (OSError, ValueError, RuntimeError, FileNotFoundError) as e:
+            unavailable_books.append(dict(book_key=key, error=str(e)))
+            if raw_toc is None:
+                try:
+                    raw_toc = toc.load_file(paths.toc_parsed_path(key))
+                except (OSError, ValueError):
+                    continue
+            toc_items = [
+                dict(level=item['level'], title=item['title'], page=item['page'],
+                     block_id=None, block_uid=None, is_split=False)
+                for item in raw_toc
+            ]
+            block_by_id = {}
+            matched_bindings = {}
+
+        stack = []
+        for item in toc_items:
+            while stack and stack[-1]['level'] >= item['level']:
+                stack.pop()
+            chain = [x['title'] for x in stack] + [item['title']]
+            stack.append(item)
+
+            matched = _match_toc_entry(item['title'], chain, q_raw, q_compact, explicit_tokens, split_tokens)
+            if matched is None and study:
+                for alias in terms[1:]:
+                    if alias in item['title']:
+                        matched = (45, 'tokens', [alias])
+                        break
+            if matched is None:
+                continue
+            score, match_kind, matched_terms = matched
+            blk = block_by_id.get(item.get('block_id')) if item.get('block_id') else None
+            if blk:
+                rel_page = max(1, min(blk['page_count'], item['page'] - blk['printed_start'] + 1))
+            else:
+                rel_page = 1
+            if item.get('is_split'):
+                score += 5
+            t_low = item['title'].lower()
+            if match_kind != 'tokens' or all(tok in t_low for tok in explicit_tokens):
+                score += 5
+            hits.append(dict(
+                book_key=key,
+                book_title=profile['title'],
+                series=profile.get('series', ''),
+                role=profile['role'],
+                stage_label=STAGES[profile['role']],
+                has_source_pdf=bool(blk),
+                level=item['level'],
+                title=item['title'],
+                toc_path=chain,
+                printed_page=item['page'],
+                block_id=blk['block_id'] if blk else None,
+                block_uid=blk['block_uid'] if blk else None,
+                block_title=blk['title'] if blk else '',
+                printed_start=blk['printed_start'] if blk else item['page'],
+                printed_end=blk['printed_end'] if blk else item['page'],
+                page_count=blk['page_count'] if blk else 0,
+                rel_page=rel_page,
+                is_split=bool(item.get('is_split')),
+                binding=matched_bindings.get(blk['block_uid']) if blk else None,
+                match_kind=match_kind,
+                matched_terms=matched_terms,
+                score=score,
+            ))
+
+        if study:
+            for b in blocks if block_by_id else []:
+                for page in pages.get((key, b['block_id']), []):
+                    rel = page['rel_page']
+                    if rel > b['page_count'] or page['pdf_start'] != b['pdf_start']:
+                        continue
+                    hits.append(dict(book_key=key, book_title=profile['title'], series=profile.get('series',''),
+                        role=profile['role'], stage_label=STAGES[profile['role']], has_source_pdf=True,
+                        title=b['title'], level=3, toc_path=b['toc_path'], printed_page=b['printed_start']+rel-1,
+                        block_id=b['block_id'], block_uid=b['block_uid'], block_title=b['title'],
+                        printed_start=b['printed_start'], printed_end=b['printed_end'], page_count=b['page_count'],
+                        is_split=False, binding=matched_bindings.get(b['block_uid']), match_kind='tokens', **page))
+    if study:
+        for h in hits:
+            if 'kind' not in h:
+                h['kind'] = category(h['title'], '专题目录')
+                h['score'] = min(120, h['score']) + (50 if q_raw in h['title'] else 10 if h['match_kind']=='split' else 0)
+            h['score'] += {'专题目录':200,'知识讲解':200,'方法总结':150,'典型例题':90,'正文':45,'练习与答案':0}[h['kind']]
+        grouped = {}
+        for h in sorted(hits, key=lambda x:-x['score']):
+            k = (h['book_key'],h['block_uid'] or h['title'])
+            if k not in grouped:
+                grouped[k] = h
+                h['locations'] = []
+            main = grouped[k]
+            if not any(x['rel_page']==h['rel_page'] for x in main['locations']):
+                main['locations'].append({f:h.get(f) for f in ('rel_page','kind','snippet','box')})
+            elif h.get('snippet'):
+                loc = next(x for x in main['locations'] if x['rel_page']==h['rel_page'])
+                loc.update(snippet=h['snippet'], box=h.get('box'))
+        hits = list(grouped.values())
+    hits.sort(key=lambda h: (
+        -h['score'],
+        not h['has_source_pdf'],
+        catalog.ROLE_ORDER.get(h['role'], 9),
+        h['book_title'],
+        h['printed_page'],
+        h['level'],
+    ))
+    return dict(
+        query=query.strip(), terms=terms,
+        total=len(hits),
+        truncated=len(hits) > limit,
+        hits=hits[:limit],
+        book_count=len(target_books),
+        unavailable_books=unavailable_books,
+    )
+
+
 def plan_topic_shelf(query: str, *, topic_hint: str | None = None, max_books: int = 20) -> dict:
     if not isinstance(query, str) or not query.strip() or type(max_books) is not int or not 1 <= max_books <= 100:
         raise ValueError('须提供查询文本，max_books 为 1..100')
@@ -580,3 +874,4 @@ def plan_topic_shelf(query: str, *, topic_hint: str | None = None, max_books: in
         b['step'] = i
     return dict(query=query, **query_terms, books=results,
                 unavailable_books=unavailable_books)
+

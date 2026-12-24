@@ -1,0 +1,159 @@
+{
+  "version": "1.0",
+  "default_rule": {
+    "family": "default",
+    "display_name": "通用教辅默认规则",
+    "layout_mode": "single",
+    "rule_text": "本书是高中数学教辅资料。请将按阅读顺序编号的 OCR 版面原子切分为完整逻辑组块：\n- chapter_intro：章/篇导语或整体概览；\n- section_header：节/小节标题（若其下紧跟简短引入语可合并）；\n- concept_explain / concept_theorem / concept_framework：知识点讲解、定义、定理、公式推导或思维框架；\n- method_summary / method_note：方法总结、规律总结、经验总结或方法点拨框；\n- pitfall_warning：易错警示、辨析或注意框；\n- inline_demo / worked_example：完整例题或随堂示例（含题干、配图、分析、解答、评注），一旦出现新知识点标题、新方法总结或下一题号必须立即切开；\n- variant_problem / exercise：变式题或独立练习题（含配图和选项/小问）；\n- noise：页眉、页脚、页码、公众号水印或纯装饰栏标。\n配图和图题（image / figure_title）即使在 OCR 阅读顺序中被排到页尾，也必须根据图号引用或空间位置归回对应题目/知识块。"
+  },
+  "series": [
+    {
+      "family": "xingaozhang_main",
+      "display_name": "新高掌（2026版3+3）主书系列",
+      "book_key_patterns": ["新高掌（2026版3+3）/新高掌-"],
+      "layout_mode": "single",
+      "rule_text": "本书是《新高掌》专题精讲主书，单栏排版，配图与图题经常在 OCR 顺序中漂移到页面底部。\n常见逻辑组块：\n1) chapter_intro：章导入语；\n2) section_header：节/小节标题（如 1.1 两大位置关系、1.1.1 平行，可含简短引导语）；\n3) concept_theorem：【知识点X.X】表格/公式/定理及其【注】；\n4) concept_explain：例题之间的过渡方法提示/思路引申段落；\n5) worked_example：完整例题，以【例X.X】开头，包含题干、配图（如图1-1、图1-2，即使原子排在页尾也要通过 parts role='figure' 归回该例题！）、【分析】、【解析】/【证明】/【解】、【评注】或紧贴的侧栏批注（role='side_note'）；\n6) variant_problem：变式题，以【变式X.X.X】开头，含题干、配图及图题、选项/小问（本书变式答案在书末不在正文）；\n7) method_summary：【经验总结X.X】/【方法总结X.X】/【结论总结】及其紧跟的【注】；\n8) noise：页眉（第X章 ...）、页码、无关栏标。\n严禁吞并：遇到下一个【例】、【变式】、【知识点】、【经验总结】、【方法总结】或新小节标题时必须立即切开。"
+    },
+    {
+      "family": "jiao_cai_quan_jie",
+      "display_name": "薛金星教材全解系列（9本）",
+      "book_key_patterns": ["薛金星教材全解-"],
+      "layout_mode": "main_plus_margin",
+      "rule_text": "本书是《薛金星中学教材全解》，双区排版：主栏（x < 0.65）为正文与例题，右侧栏（x >= 0.65）为批注/点拨/巧记/释疑。\n常见逻辑组块：\n1) concept_explain：知识点讲解（如“知识点一…”“集合的元素的特性”“集合相等”“集合的分类”“描述法”“教材问题”等）及其内含定义、表格、图示，右侧栏与之对应的批注/【N】点拨/“巧记”小标题+内容必须挂入所依附的知识点块并标记 role='side_note'；\n2) inline_demo：穿插在知识点中的“示例”及其选项与紧随其后的“答案/解析”（注意：一旦出现新的知识点 paragraph_title，如“集合相等”“集合的分类”“2 描述法”等，示例必须立即结束，绝不可吞并后面的知识点！）；\n3) worked_example：典例/例1/例2等完整例题，包含题干、思路分析、解/解析、答案、方法总结及对应侧注；\n4) pitfall_warning：易错警示/辨析/误区/注意；\n5) exercise：即时训练/对点训练/随堂练习题；\n6) section_header：教材内容全解、题型分类等独立大栏目标题；\n7) noise：页眉（第一章…）、页码、书名页脚（中学教材全解高中数学…）、纯装饰栏标。"
+    },
+    {
+      "family": "jieti_luoji",
+      "display_name": "高考数学XX解题逻辑系列（5本）",
+      "book_key_patterns": ["高考数学XX解题逻辑/"],
+      "layout_mode": "single",
+      "rule_text": "本书是《高考数学解题逻辑》方法论精讲书，单栏排版，以思维路径阐述和跨页长例题剖析为核心。\n常见逻辑组块：\n1) chapter_intro / section_header：部分/篇/专题/大节标题与简短总起语；\n2) concept_framework：专题导语、技能储备、储备一/二、方法论框架、解题原则与“减元设点的手法X”等核心思路讲解（含配图归位）；\n3) concept_explain：子手法引申、过渡性讲解段落；\n4) worked_example：完整例题，以“引例N”/“例N”/“典例N”开头，包含出处、题干、配图与图题（如“引例4图”）、思维分析/思路剖析、详解过程（常跨页！跨页时跳过页眉页码合并为一个 worked_example）、反思/小结；\n5) method_summary：专题小结、结论汇总；\n6) exercise：强化训练/课后练习/变式题（每题独立）；\n7) noise：页眉、页码、竖排或页边书名水印（如“高考数学解析几何背后的解题逻辑”“第二部分技巧篇…”）、孤立罗马数字栏标。"
+    },
+    {
+      "family": "yujia_yuanzhui",
+      "display_name": "育甲-圆锥曲线解题框架构建",
+      "book_key_patterns": ["育甲-圆锥曲线解题框架构建3.0/"],
+      "layout_mode": "main_plus_margin",
+      "rule_text": "本书是《育甲高考·圆锥曲线解题框架构建》，采用奇偶交替边栏排版：偶数页左侧（x < 0.22）或奇数页右侧（x > 0.78）有“思维笔记 Siweibiji”固定栏头（标为 noise），边栏内实质性提示/批注挂入所依附的主块并标为 role='side_note'。\n常见逻辑组块：\n1) chapter_intro：篇/章/节标题及开篇导语（如“第一篇 手法篇”“第一章 设线法”“第一节 整体代换”及引言）；\n2) concept_framework：核心方法结论及其推导/证明（如设线解点切点公式与“证明：…”完整推导过程）；\n3) concept_explain：解题习惯提示、小段衔接讲解；\n4) worked_example：完整例题，以“例N”开头，包含题干、配图、“题目分析”/思路拆解、(1)(2)(3)各小问分析、“参考解析”/“1参考解析”（常跨页，必须把跨页后续推导合并进同一例题，跳过页眉页码与“思维笔记 Siweibiji”！）、小结；\n5) method_summary：方法总结、规律归纳；\n6) exercise：课后练习/巩固题；\n7) noise：顶部页眉（“育甲高考圆锥曲线解题框架构建”“第X篇·手法篇/育甲高考”）、“思维笔记 Siweibiji”、页码、二维码或纯装饰符。"
+    },
+    {
+      "family": "zhenti_2000",
+      "display_name": "2027高考数学分类狂刷2000题（主书）",
+      "book_key_patterns": ["2027数学真题分类全刷2000/2027高考数学分类狂刷2000题主书"],
+      "layout_mode": "two_col",
+      "rule_text": "本书是《2000题》双栏高考真题刷题册（左栏 x < 0.5，右栏 x >= 0.5，答案在独立答案册）。\n常见逻辑组块：\n1) section_header：章节标题与“类型I/II/III…”题型分类小标题；\n2) method_note：“菜菜讲方法”/方法点拨框及配套表格；\n3) exercise：每道独立真题，通常以【数字】开头（容忍 OCR 漏右括号或把 1 识别成 ①），包含年份出处、题干、配图、选项 A/B/C/D，跨栏或跨页延续属于同一题；\n4) noise：页眉、页码、公众号水印。"
+    },
+    {
+      "family": "zhenti_2000_ans",
+      "display_name": "2027高考数学分类狂刷2000题答案",
+      "book_key_patterns": ["2027数学真题分类全刷2000/2000题答案"],
+      "layout_mode": "two_col",
+      "intra_atom_split_re": "^(?:【\\s*\\d{1,4}\\s*】|\\d{1,2}[.、])",
+      "rule_text": "本书是《2000题》独立双栏答案册（左栏 x < 0.5，右栏 x >= 0.5）。每道题的答案/解析通常以【数字】开头，切分为独立的 exercise/worked_example 块（建议使用 worked_example 并在 label 保留 【数字】），跨栏或跨页续接归入同一题答案；页眉、页码标为 noise。"
+    },
+    {
+      "family": "xingaozhang_i",
+      "display_name": "新高掌i练习系列",
+      "book_key_patterns": ["新高掌（2026版3+3）/新高掌i练习-"],
+      "layout_mode": "single",
+      "rule_text": "本书是《新高掌i练习》配套习题册。按节标题（section_header）、每道独立练习题（exercise，含题干/配图/选项，保留题号 label）、书末参考答案中的每道独立解答（worked_example 或 exercise，保留原题号 label）、页眉页码（noise）切分。"
+    },
+    {
+      "family": "yujia_daoshu",
+      "display_name": "育甲-导数解题技巧分类精讲（主书）",
+      "book_key_patterns": ["育甲-导数解题技巧分类精讲/导数解题技巧分类精讲-178"],
+      "layout_mode": "single",
+      "rule_text": "本书是《育甲·导数解题技巧分类精讲》主书。例N含题干、【剖析】、详解与反思，合并为 worked_example；练N通常无正文解答（答案在答案30册），切为独立 exercise；方法与知识框架切为 concept_framework / method_summary；页眉页码标为 noise。"
+    },
+    {
+      "family": "yujia_daoshu_ans",
+      "display_name": "育甲-导数解题技巧分类精讲（答案30）",
+      "book_key_patterns": ["育甲-导数解题技巧分类精讲/导数解题技巧分类精讲-答案30"],
+      "layout_mode": "single",
+      "rule_text": "本书是《育甲·导数解题技巧分类精讲》配套答案册。按章/节标题（section_header）和每道“练N【分析】…【详解】”（worked_example，保留 label='练N'）切分；页眉页码标为 noise。"
+    },
+    {
+      "family": "zhuan_2027_topic",
+      "display_name": "2027导数1/2 & 2027圆锥1/2",
+      "book_key_patterns": ["2027导数/", "2027圆锥曲线/"],
+      "layout_mode": "single",
+      "rule_text": "本书是 2027 高考导数/圆锥曲线专题精讲书。按章/节标题、核心方法框架（concept_framework）、结论/二级结论（concept_theorem / method_summary）、完整例题（worked_example，含题干+配图+分析+解析+评注）、变式/巩固练习（variant_problem / exercise）与页眉页码（noise）切分。"
+    },
+    {
+      "family": "peiyou_50",
+      "display_name": "新高考数学培优50讲-函数与导数",
+      "book_key_patterns": ["新高考数学培优50讲-函数与导数-390"],
+      "layout_mode": "single",
+      "rule_text": "本书是《新高考数学培优50讲》。按讲/题型标题（section_header）、方法/知识总结（method_summary / concept_explain）、例题（worked_example，含题干+配图+思路+详解+点评）、练习/变式（exercise / variant_problem）与页眉页码（noise）切分。"
+    },
+    {
+      "family": "daoshu_tanmi",
+      "display_name": "×高考导数探秘",
+      "book_key_patterns": ["×高考导数探秘"],
+      "layout_mode": "single",
+      "rule_text": "本书是《高考导数探秘》专题书。按方法原理讲解（concept_framework / concept_explain）、例题及其解析（worked_example）、独立习题/变式（exercise / variant_problem）、方法总结（method_summary）与页眉页码（noise）切分。"
+    },
+    {
+      "family": "genggao_gengmiao",
+      "display_name": "更高更妙的高中数学思想与方法(第16版)",
+      "book_key_patterns": ["更高更妙的高中数学思想与方法"],
+      "layout_mode": "single",
+      "rule_text": "本书是《更高更妙的高中数学思想与方法》，重在思想提炼与一题多解。按方法/思想讲解（concept_framework / concept_explain）、例题及其多解（worked_example，把【解法一】【解法二】【评注】全部并入同一例题！）、思考题/巩固练习（exercise）、小结（method_summary）与页眉页码（noise）切分。"
+    },
+    {
+      "family": "hexin_120",
+      "display_name": "高中数学核心解题技巧120讲",
+      "book_key_patterns": ["高中数学核心解题技巧120讲"],
+      "layout_mode": "single",
+      "rule_text": "本书是《高中数学核心解题技巧120讲》。按讲标题（section_header）、技巧模型/公式推导（concept_theorem / method_summary）、例题及完整解答（worked_example）、变式/练习题（variant_problem / exercise）与页眉页码（noise）切分。"
+    },
+    {
+      "family": "shenqi_yuanzhui",
+      "display_name": "神奇圆锥曲线统一定理新100与破招策略",
+      "book_key_patterns": ["神奇圆锥曲线统一定理"],
+      "layout_mode": "single",
+      "rule_text": "本书是《神奇圆锥曲线统一定理新100》。按统一定理/破招策略（concept_theorem / method_summary）、定理证明/推导、例题及详解（worked_example）、变式/跟踪训练（variant_problem / exercise）与页眉页码（noise）切分。"
+    },
+    {
+      "family": "mingshi_dazhao",
+      "display_name": "名师大招册",
+      "book_key_patterns": ["名师大招册"],
+      "layout_mode": "single",
+      "rule_text": "本书是《名师大招册》。按大招标题（section_header）、大招解读/结论（method_note / concept_theorem）、大招示例及解析（worked_example）、练大招（exercise）与页眉页码/宣传语（noise）切分。"
+    },
+    {
+      "family": "bishuati_main",
+      "display_name": "2027高考必刷题数学/主书",
+      "book_key_patterns": ["2027高考必刷题数学/主书"],
+      "layout_mode": "two_col",
+      "rule_text": "本书是《2027高考必刷题》双栏习题册（左栏 x < 0.5，右栏 x >= 0.5）。按题型/考点标题（section_header）、每道独立题目（exercise，含题号/出处/题干/配图/选项）与页眉页码/水印（noise）切分。"
+    },
+    {
+      "family": "bishuati_kuangk",
+      "display_name": "2027高考必刷题数学/狂K重难点",
+      "book_key_patterns": ["2027高考必刷题数学/狂K重难点"],
+      "layout_mode": "single",
+      "rule_text": "本书是《必刷题·狂K重难点》方法精讲册。按重难点标题（section_header）、知识点/结论/大招框（concept_theorem / method_summary）、易错警示（pitfall_warning）、例题及完整解析（worked_example）、变式/即时练习（variant_problem / exercise）与页眉页码（noise）切分。"
+    },
+    {
+      "family": "zhishi_qingdan",
+      "display_name": "2025版 数学《高中知识清单》",
+      "book_key_patterns": ["高中知识清单"],
+      "layout_mode": "main_plus_margin",
+      "rule_text": "本书是《高中知识清单》，以知识条目、表格、图示与穿插例题为主。按知识清单模块（concept_explain / concept_theorem）、方法规律（method_summary）、易错辨析（pitfall_warning）、典例/例题及解析（worked_example / inline_demo）、侧栏补充挂入主块（role='side_note'）与页眉页码（noise）切分。"
+    },
+    {
+      "family": "zhenti_jingbian",
+      "display_name": "浙大优学《高考数学全国卷真题精编》",
+      "book_key_patterns": ["高考试题精编/"],
+      "layout_mode": "two_col",
+      "rule_text": "本书是《高考数学全国卷真题精编》试卷集（可能含双栏排版）。按试卷标题（section_header）、大题说明（如一、选择题）、每道独立真题（exercise，保留原题号 label，含配图和选项）与页眉页码（noise）切分。"
+    },
+    {
+      "family": "jiaocan_textbook",
+      "display_name": "教材与教师用书系列（12本）",
+      "book_key_patterns": ["人教B版教师用书/", "高中人教数学A版教材/"],
+      "layout_mode": "single",
+      "rule_text": "本书是高中数学国家教材或教师用书。按章/节标题（section_header / chapter_intro）、概念定义/思考探究/性质定理（concept_explain / concept_theorem）、例题及其完整解答（worked_example）、练习/习题（exercise，每道题独立或按题目组切分）、旁注（side_note）与页眉页码（noise）切分。"
+    }
+  ]
+}

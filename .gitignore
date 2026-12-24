@@ -43,3 +43,8 @@ frontend/node_modules/
 frontend/.vite/
 frontend/coverage/
 frontend/*.tsbuildinfo
+
+# 本地 OCR 复核截图、原始转写与阅读测试日志
+/work/ocr-review-original/
+/work/review[0-9]*.png
+/work/study-*.log

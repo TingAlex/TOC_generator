@@ -26,6 +26,7 @@ const row=this.classList.contains('plan-row')
 return new DOMRect(0,row?Number(this.dataset.index)*40:0,500,row?35:800)
 })
 wrapper=mount(App,{attachTo:document.body});await flushPromises()
+await wrapper.get('[data-home-view="mask"]').trigger('click');await flushPromises()
 })
 afterEach(()=>{wrapper.unmount();vi.unstubAllGlobals();localStorage.clear()})
 it('initializes five groups with two collapsed and supports search, progress and copy',async()=>{

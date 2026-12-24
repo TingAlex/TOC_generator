@@ -142,6 +142,45 @@ export interface ShelfPlanResponse {
   unavailable_books: { book_key: string; error: string }[]
 }
 
+export type TocMatchKind = 'exact' | 'tokens' | 'split' | 'subseq'
+
+export interface TocSearchHit {
+  kind?: string
+  locations?: {rel_page:number; kind:string; snippet?:string; box?:number[]}[]
+  book_key: string
+  book_title: string
+  series: string
+  role: BookRole
+  stage_label: string
+  has_source_pdf: boolean
+  level: number
+  title: string
+  toc_path: string[]
+  printed_page: number
+  block_id: string | null
+  block_uid: string | null
+  block_title: string
+  printed_start: number
+  printed_end: number
+  page_count: number
+  rel_page: number
+  is_split: boolean
+  binding: OneNoteBinding | null
+  match_kind: TocMatchKind
+  matched_terms: string[]
+  score: number
+}
+
+export interface TocSearchResponse {
+  terms?: string[]
+  query: string
+  total: number
+  truncated: boolean
+  hits: TocSearchHit[]
+  book_count: number
+  unavailable_books: { book_key: string; error: string }[]
+}
+
 export interface ExpertCard {
   book_key: string
   book_title: string
@@ -230,4 +269,327 @@ export interface BlockSelection {
   page_count: number
   toc_path: string[]
   binding: OneNoteBinding | null
+}
+
+export type QaReviewStatus = 'auto_ok' | 'suspect' | 'unmatched' | 'confirmed' | 'rejected' | 'manual'
+export type QaReviewFilter = 'all' | 'pending' | 'matched' | QaReviewStatus
+
+export interface QaReviewSummary {
+  questions: number
+  answers: number
+  matched: number
+  auto_ok: number
+  suspect: number
+  unmatched: number
+  confirmed: number
+  rejected: number
+  manual: number
+}
+
+export interface QaReviewOverviewBook extends QaReviewSummary {
+  book_key: string
+  book_title: string
+  family: string
+  is_answer_book: boolean
+}
+
+export interface QaReviewOverviewResponse {
+  books: QaReviewOverviewBook[]
+  totals: QaReviewSummary & { books: number }
+}
+
+export interface QaReviewMatchedAnswer {
+  ans_unit_id: string | null
+  ans_book_key: string
+  ans_book_title: string
+  ans_block_id: string
+  ans_block_title: string
+  ans_page: number
+  ans_end_page: number
+  ans_regions: { rel_page: number; pdf_page: number; col: number; bbox_norm: number[] }[]
+  ans_snippet: string
+  match_confidence: number
+  match_method: string
+}
+
+export interface QaReviewItem {
+  unit_id: string
+  book_key: string
+  block_id: string
+  block_title: string
+  label: string
+  seq_in_block: number
+  start_page: number
+  end_page: number
+  pdf_page: number
+  regions: { rel_page: number; pdf_page: number; col: number; bbox_norm: number[] }[]
+  plain_text: string
+  meta: {
+    year?: string
+    exam_source?: string
+    stars?: number
+    qtype?: string
+    answer_routing?: string
+    parse_confidence?: string
+    has_figure?: boolean
+    anomalies?: string[]
+  }
+  anomalies: string[]
+  review_status: QaReviewStatus
+  review_note: string
+  matched_answer: QaReviewMatchedAnswer | null
+}
+
+export interface QaReviewBookResponse {
+  book_key: string
+  book_title: string
+  family: string
+  summary: QaReviewSummary
+  blocks: { block_id: string; title: string; page_count: number; q_count: number }[]
+  total: number
+  offset: number
+  limit: number
+  items: QaReviewItem[]
+}
+
+export interface QaReviewCandidate {
+  unit_id: string
+  book_key: string
+  book_title: string
+  block_id: string
+  block_title: string
+  label: string
+  start_page: number
+  end_page: number
+  pdf_page: number
+  plain_text: string
+  score: number
+}
+
+export interface QaReviewCandidatesResponse {
+  q_unit_id: string
+  target_books: string[]
+  candidates: QaReviewCandidate[]
+}
+
+export interface QaReviewSaveResponse {
+  ok: boolean
+  item: QaReviewItem | null
+  summary: QaReviewSummary
+}
+
+export interface QaRematchResponse {
+  ok: boolean
+  book_key: string
+  links_count: number
+  summary: QaReviewSummary
+}
+
+export type LogicalChunkType =
+  | 'chapter_intro'
+  | 'section_header'
+  | 'concept_explain'
+  | 'concept_theorem'
+  | 'concept_framework'
+  | 'method_summary'
+  | 'method_note'
+  | 'pitfall_warning'
+  | 'inline_demo'
+  | 'worked_example'
+  | 'variant_problem'
+  | 'exercise'
+  | 'noise'
+
+export type LogicalChunkTypeFilter = 'all' | 'examples' | 'concepts' | 'methods' | 'exercises' | 'noise' | LogicalChunkType
+export type LogicalChunkReviewStatus = 'auto' | 'auto_repaired' | 'needs_review' | 'confirmed' | 'edited'
+export type LogicalChunkPartRole = 'stem' | 'figure' | 'analysis' | 'solution' | 'comment' | 'side_note' | 'body'
+export type ChunkLayoutMode = 'single' | 'main_plus_margin' | 'two_col'
+
+export interface ChunkRegion {
+  rel_page: number
+  pdf_page: number
+  col: number
+  bbox_norm: number[]
+}
+
+export interface ChunkPart {
+  role: LogicalChunkPartRole
+  atom_ids: number[]
+  regions: ChunkRegion[]
+}
+
+export interface ChunkAtom {
+  id: number
+  rel_page: number
+  pdf_page: number
+  label: string
+  bbox_norm: number[]
+  text: string
+}
+
+export interface ChunkRuleCard {
+  family: string
+  display_name?: string
+  layout_mode: ChunkLayoutMode
+  rule_text: string
+  intra_atom_split_re?: string
+  has_override?: boolean
+}
+
+export interface LogicalChunkSummary {
+  chunks: number
+  examples: number
+  concepts: number
+  methods: number
+  exercises: number
+  noise: number
+  needs_review: number
+  auto_repaired: number
+  confirmed: number
+  edited: number
+}
+
+export interface LogicalChunkOverviewBook extends LogicalChunkSummary {
+  book_key: string
+  book_title: string
+  family: string
+  blocks: number
+  chunked_blocks: number
+  pages: number
+}
+
+export interface LogicalChunkOverviewResponse {
+  books: LogicalChunkOverviewBook[]
+  totals: LogicalChunkSummary & { books: number; blocks: number; chunked_blocks: number; pages: number }
+}
+
+export interface LogicalChunkItem {
+  chunk_id: string
+  book_key: string
+  block_id: string
+  block_title: string
+  seq_in_block: number
+  chunk_type: LogicalChunkType
+  label: string
+  title: string
+  start_page: number
+  end_page: number
+  pdf_page: number
+  atom_ids: number[]
+  parts: ChunkPart[]
+  regions: ChunkRegion[]
+  atoms?: ChunkAtom[]
+  md_text: string
+  plain_text: string
+  meta: Record<string, unknown>
+  review_status: LogicalChunkReviewStatus
+  review_note: string
+  audit_flags: string[]
+  model: string
+  updated_at: string
+  next_chunk_id: string | null
+}
+
+export interface LogicalChunkBookBlock {
+  block_id: string
+  title: string
+  page_count: number
+  chunk_count: number
+  chunked: boolean
+}
+
+export interface LogicalChunkBookResponse {
+  book_key: string
+  book_title: string
+  family: string
+  rule_card: ChunkRuleCard
+  summary: LogicalChunkSummary
+  blocks: LogicalChunkBookBlock[]
+  total: number
+  offset: number
+  limit: number
+  items: LogicalChunkItem[]
+}
+
+export interface ChunkOverlayItem {
+  chunk_id: string
+  seq_in_block: number
+  chunk_type: LogicalChunkType
+  label: string
+  title: string
+  review_status: LogicalChunkReviewStatus
+  regions: ChunkRegion[]
+}
+
+export interface ChunkOverlayResponse {
+  book_key: string
+  block_id: string
+  rel_page: number
+  chunks: ChunkOverlayItem[]
+}
+
+export interface ChunkJobStatus {
+  running: boolean
+  book_key: string
+  block_id: string | null
+  done_blocks: number
+  total_blocks: number
+  current_block: string
+  error: string
+  updated_at: string
+}
+
+export interface ChunkUpdateResponse {
+  ok: boolean
+  item: LogicalChunkItem
+  summary: LogicalChunkSummary
+}
+
+export interface ChunkMergeResponse {
+  ok: boolean
+  item: LogicalChunkItem
+  removed_chunk_id: string
+  summary: LogicalChunkSummary
+}
+
+export interface ChunkSplitResponse {
+  ok: boolean
+  first: LogicalChunkItem
+  second: LogicalChunkItem
+  summary: LogicalChunkSummary
+}
+
+export interface ChunkBlockSceneResponse {
+  book_key: string
+  book_title: string
+  block_id: string
+  block_title: string
+  page_count: number
+  pdf_start: number
+  family: string
+  rule_card: ChunkRuleCard
+  summary: LogicalChunkSummary
+  chunks: LogicalChunkItem[]
+  atoms: ChunkAtom[]
+}
+
+export interface ChunkRegionDeleteResponse {
+  ok: boolean
+  deleted: boolean
+  chunk_id?: string
+  item?: LogicalChunkItem
+  summary: LogicalChunkSummary
+}
+
+export interface ChunkMergeManyResponse {
+  ok: boolean
+  item: LogicalChunkItem
+  removed_chunk_ids: string[]
+  summary: LogicalChunkSummary
+}
+
+export interface ChunkDeleteResponse {
+  ok: boolean
+  deleted_chunk_id: string
+  summary: LogicalChunkSummary
 }

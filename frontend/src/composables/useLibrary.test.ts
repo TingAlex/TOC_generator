@@ -188,6 +188,29 @@ describe('useLibrary', () => {
     vi.restoreAllMocks()
   })
 
+  it('paginates across chapters and skips duplicate physical pages only in original mode', async ()=>{
+    const book=structuredClone(sampleBook)
+    book.blocks.push({...book.blocks[0], ...sampleShelf.books[0].matched_blocks[1],
+      seq:2,pdf_start:15,pdf_end:17,printed_start:13,printed_end:15})
+    vi.mocked(libraryApi.book).mockResolvedValueOnce(book)
+    const lib=useLibrary()
+    await lib.openBook(book.book_key)
+    lib.previewPage=4
+    expect(lib.relativePage(1)?.page).toBe(1)
+    expect(lib.relativePage(1,true)?.page).toBe(2)
+    lib.stepPreviewPage(2)
+    expect(lib.selected?.block_id).toBe('002')
+    expect(lib.previewPage).toBe(2)
+    lib.stepPreviewPage(-2,true)
+    expect(lib.selected?.block_id).toBe('001')
+    expect(lib.previewPage).toBe(3)
+    lib.stepPreviewPage(2,true)
+    expect(lib.previewPage).toBe(2)
+    lib.stepPreviewPage(2,true)
+    expect(lib.previewPage).toBe(3)
+    expect(lib.relativePage(1)).toBeNull()
+  })
+
   it('searches shelf, loads expert card, manages basket order, and exports merged PDF', async () => {
     const lib = useLibrary()
     await lib.search('定点定值')
@@ -235,5 +258,46 @@ describe('useLibrary', () => {
     expect(libraryApi.unbindOneNote).toHaveBeenCalledWith('系列/圆锥1', 'blk_detached00000001')
     expect(lib.currentBookDetail?.detached_bindings).toHaveLength(0)
     expect(lib.message).toContain('仍保留')
+  })
+
+  it('searches global TOC and jumps inspector preview to hit rel_page', async () => {
+    vi.spyOn(libraryApi, 'tocSearch').mockResolvedValue({
+      query: '三次韦达',
+      total: 1,
+      truncated: false,
+      book_count: 52,
+      unavailable_books: [],
+      hits: [
+        {
+          book_key: '2027圆锥曲线/2027圆锥2',
+          book_title: '2027圆锥2',
+          series: '2027圆锥曲线',
+          role: 'topic_deep',
+          stage_label: '4 · 专题拔高',
+          has_source_pdf: true,
+          level: 3,
+          title: '2. 三次方程韦达定理与三次齐次化方程',
+          toc_path: ['五、斜率积的三次对合', '2. 三次方程韦达定理与三次齐次化方程'],
+          printed_page: 347,
+          block_id: '018',
+          block_uid: 'blk_380f40976d2d3d32',
+          block_title: '五、斜率积的三次对合',
+          printed_start: 345,
+          printed_end: 349,
+          page_count: 5,
+          rel_page: 3,
+          is_split: false,
+          binding: null,
+          match_kind: 'split',
+          matched_terms: ['三次', '韦达'],
+          score: 70,
+        },
+      ],
+    })
+    const lib = useLibrary()
+    await lib.searchToc('三次韦达')
+    expect(libraryApi.tocSearch).toHaveBeenCalledWith('三次韦达', '')
+    expect(lib.selected?.block_id).toBe('018')
+    expect(lib.previewPage).toBe(3)
   })
 })
