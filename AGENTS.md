@@ -23,4 +23,4 @@
 1. **保护 `8771` 跨仓契约**：`/api/lib/*` 由 `math-teaching-hub/prototype/src/api/tocgen.ts` 消费。修改接口路径或返回字段时，必须保持向后兼容，并同步更新 `C:\Users\tinga\Documents\GitHub\math-teaching-hub\docs\BASELINE.md`。
 2. **保护离线流水线**：不要改动 Pipeline 1–5（书签、拆分、遮盖、OneNote 本地打印/整理/线性复制）的既有语义，除非任务明确要求。
 3. **不提交本机数据与日志**：`books-todo/`、`books-work/`、`books-done/`、`.tocgen.toml`、OCR 复核资料与阅读日志均不入库。
-4. **同名基线 Tag 联动**：发布稳定版时，与 `math-teaching-hub` 同步合入 `main` 并打同名标签（当前 `v2026.12.24-baseline`）。
+4. **同名基线 Tag 联动**：发布稳定版时，与 `math-teaching-hub` 同步合入 `main` 并打同名标签（当前 `v2026.12.24-refactor`）。
