@@ -18,11 +18,11 @@ function save(){void m.save().catch(()=>{})}
 <button id="patchToggle" :class="{active:m.mode==='patch'}" title="绘制/调整局部补丁框（公共保留 / 指定章节 / 全部盖掉）" @click="m.toggle('patch')">补丁框 B</button>
 <button id="allPrevBtn" :disabled="!m.page?.can_exclude_next" :title="m.page?.can_exclude_next?'本页无下一节内容，整页归 A 并移出 B（B 从下一页开始）(Z)':(m.page?.sections.length??0)>2?'本页含多个分节，无法整页归 A':'B 仅含本页，无法整页归 A 移出 B'" @click="m.whole(true)">整页归A Z</button>
 <button id="allNextBtn" :disabled="!m.page||m.page.boundaries[0]?.same_page" title="本页无上一节内容，整页归 B 并移出上一节 (X)" @click="m.whole(false)">整页归B X</button>
-<button id="reset" :disabled="!m.page" @click="navigate(m.reset)">重置 R</button>
+<button id="reset" :disabled="!m.page||m.page.unsplit" @click="navigate(m.reset)">重置 R</button>
 <span id="status" role="status" :class="{warning:m.warning||m.failed}" :title="m.status" @click="m.failed&&navigate(()=>{})">{{m.status}}</span>
 <span id="bookProgress">本书 {{m.confirmed}}/{{m.pages.length}}</span>
 <button id="bookArchive" :disabled="!books.active" :title="archived?'恢复为活跃书籍':'标记为不用再拆并归档'" @click="status(archived?'unarchive':'archive')">{{archived?'取消归档':'归档'}}</button>
 <button id="bookDone" :disabled="!books.active||archived||(!reopen&&need>0)" :title="doneTitle" @click="status(reopen?'reopen':'done')">{{archived?'已归档':reopen?'已完成 · 重新打开':'本书完成'}}</button>
-<button id="confirmNext" :disabled="!m.page" @click="m.advance">确认并下一页 ⏎</button>
+<button id="confirmNext" :disabled="!m.page" @click="m.advance">{{m.page?.unsplit?'下一未拆起点 ⏎':'确认并下一页 ⏎'}}</button>
 <button id="helpToggle" aria-label="快捷键" @click="m.help=!m.help">?</button></footer>
 </template>

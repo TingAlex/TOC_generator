@@ -320,6 +320,23 @@ uv run toc-boundaries auto-mask --all --no-preview --data-dir D:/tocgen-data
 预览为 `boundaries/mask_preview/cmp_NNNN.png`，含四宫格原图/遮罩图及正文、切线、书脊虚线。
 复核后运行 `toc-split` / `toc-split-all` 消费 sidecar；生成遮罩本身不重切 PDF。
 
+#### 边界遮罩工作台与 OneDrive 增量写回（`toc-boundaries review` / `toc-export-library`）
+
+```powershell
+# 启动离线边界遮罩与目录规划工作台（默认 8765，与主工作台联动时使用 8771）
+uv run toc-boundaries review --no-open --host 127.0.0.1 --port 8771
+
+# 命令行增量导出有变更的章节 PDF 到 OneDrive 教辅库并刷新 DOpus 检索索引
+uv run toc-export-library --dry-run
+uv run toc-export-library --book "书名"
+```
+
+工作台 `② 边界遮罩` 支持完整闭环，无需手动再跑命令行全量重拆：
+
+- **漏拆快扫与未拆起点补录**：页码条新增 `未拆起点 (N)` 虚线筛选胶囊与 **「🔍 漏拆快扫」** 弹窗，默认以整页缩略图网格（支持 `3/4/5 列` 及 `整页 / 顶部 50%` 切换）完整展示所有未标 `shared` 的章节起始页。勾选漏判页一键「加入遮罩待审队列」后自动切到「未确认」筛选；也可直接点「去切分 →」或在「未拆起点」中点画布拉出第一条切线，自动转为共享拆分并写入 `boundary_overlap.txt` / `boundary_mask.txt`。
+- **筛选视图内顺序切换**：在「未确认」「有备注」「新增」等筛选下，按 `Enter` / `Space` / `←` / `→` 严格在当前筛选的页码胶囊之间顺切，不跳入已隐藏的已确认页；切回「全部」时所有补录页按原书物理页码有序排列。
+- **一键增量同步 OneDrive（顶部栏「⬆ 同步 OneDrive」）**：自动先保存未落盘编辑，打开差异预览弹窗并调用 `POST /api/sync-library`（支持「仅当前书 / 全部活跃书目」）。确认写回后仅重新生成存在差异的章节 PDF（保留未改文件与 `.xopp` 手写批注）、清理当前书的过期旧 PDF；若仅调整了遮罩像素且目录结构未变，本地检索库 `math_search.db` 自动走 SQLite 指纹快速刷新（约 1 秒完成）。
+
 ### Pipeline 2.5：OneNote 预建分区组 + 空分区（导入前准备）
 
 按 `books-done/{书名}_拆分/` 下的 `0N` 文件夹数量，在指定笔记本建一个**以书名命名的分区组**，

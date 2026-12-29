@@ -4,7 +4,7 @@ import {it,expect,vi,beforeEach,afterEach} from 'vitest'
 import App from '../App.vue'
 import {api} from '../lib/api'
 import {backend} from '../testBackend'
-import {detail} from '../fixtures'
+import {detail,page} from '../fixtures'
 let wrapper:VueWrapper
 const ctx=new Proxy({measureText:()=>({width:20})},{get:(o,k)=>Reflect.get(o,k)??vi.fn()})
 const key=async(key:string,extra:KeyboardEventInit={})=>{
@@ -137,4 +137,62 @@ await rowBtns[0].trigger('click')
 expect(wrapper.get('[data-index="1"] .row-page').text()).toBe('p1*')
 await rowBtns[1].trigger('click')
 expect(wrapper.get('[data-index="1"] .row-page').text()).toBe('p2')
+})
+it('previews and executes incremental OneDrive library sync from header button',async()=>{
+await click('#syncLibraryBtn')
+expect(document.querySelector('#syncLibraryModal')).not.toBeNull()
+expect(api.syncLibrary).toHaveBeenCalledWith({book:'甲',scope:'book',dry_run:true,prune:true})
+expect(document.querySelectorAll('.sync-item')).toHaveLength(2)
+document.querySelector<HTMLButtonElement>('#syncScopeAll')!.click();await flushPromises()
+expect(api.syncLibrary).toHaveBeenCalledWith({book:undefined,scope:'all',dry_run:true,prune:true})
+document.querySelector<HTMLButtonElement>('#confirmSyncBtn')!.click();await flushPromises()
+expect(api.syncLibrary).toHaveBeenCalledWith({book:undefined,scope:'all',dry_run:false,prune:true})
+expect(document.querySelector('.sync-done-banner')?.textContent).toContain('增量同步完成')
+await key('Escape')
+expect(document.querySelector('#syncLibraryModal')).toBeNull()
+})
+it('scans unsplit section starts and promotes selected pages into review queue',async()=>{
+const base=detail('乙')
+const unsplit={
+...page(5),
+sections:['上一节','6.3.1 条件概率的应用'],
+boundaries:[{page:5,title:'6.3.1 条件概率的应用',same_page:false}],
+geometry:{frame_x:[0,1],vlines:[],cols:[{top:0.04,bottom:0.94}],hcuts:[],owners:[1],patches:[]},
+auto_geometry:{frame_x:[0,1],vlines:[],cols:[{top:0.04,bottom:0.94}],hcuts:[],owners:[1],patches:[]},
+confirmed:false,note:'',is_new:false,unsplit:true
+}
+vi.mocked(api.book).mockResolvedValueOnce({...base,unsplit_pages:[unsplit]})
+await wrapper.get('#search').setValue('乙');await click('.book')
+expect(wrapper.get('#scanStartsBtn').text()).toContain('漏拆快扫 (1)')
+await click('[data-filter="unsplit"]')
+expect(wrapper.get('.pill.unsplit').text()).toContain('p5')
+expect(wrapper.get('#pageTitle').text()).toContain('PDF p5')
+await click('#scanStartsBtn')
+expect(document.querySelector('#scanStartsModal')).not.toBeNull()
+document.querySelector<HTMLElement>('.scan-thumb-wrap')!.click();await flushPromises()
+document.querySelector<HTMLButtonElement>('#promoteStartsBtn')!.click();await flushPromises()
+expect(api.promoteStarts).toHaveBeenCalledWith('乙',[5])
+expect(document.querySelector('#scanStartsModal')).toBeNull()
+expect(wrapper.get('#pageTitle').text()).toContain('PDF p5')
+})
+it('steps and advances strictly within active filter pills instead of jumping into hidden confirmed pages',async()=>{
+vi.mocked(api.book).mockResolvedValueOnce({
+...detail('丙'),
+pages:[
+{...page(1),confirmed:false,note:''},
+{...page(2),confirmed:true},
+{...page(3),confirmed:false},
+{...page(4),confirmed:true},
+]
+})
+await wrapper.get('#search').setValue('丙');await click('.book')
+await click('[data-filter="unconfirmed"]')
+expect(wrapper.findAll('.pill').map(b=>b.text())).toEqual(['p1','p3'])
+await key('ArrowRight');expect(wrapper.get('#pageTitle').text()).toContain('PDF p3')
+await key('ArrowLeft');expect(wrapper.get('#pageTitle').text()).toContain('PDF p1')
+await key('Enter');await flushPromises()
+expect(wrapper.get('#pageTitle').text()).toContain('PDF p3')
+await key('Enter');await flushPromises()
+expect(wrapper.get('#pageTitle').text()).toContain('PDF p3')
+expect(wrapper.get('#bookProgress').text()).toContain('4/4')
 })

@@ -391,6 +391,18 @@ OCR 框只限定窗口，最终线取渲染墨迹之间的空白带。缺页眉/
 `boundaries/mask_preview/cmp_NNNN.png`（四宫格，含切线/正文/书脊虚线）；`--no-preview` 省略 PNG。
 `tests/test_mask_auto.py` 用合成页面和 JSON 验证几何、三级来源、跨书单批次、缓存及 CLI，无需 GPU。
 
+### 7. 边界遮罩工作台（`mask_review.py`）与 OneDrive 增量同步（`library_export.py`）
+
+- **未拆起点暴露与补录**：`GET /api/book` 在保持 `pages` 仅含活跃审核页（不破坏进度与状态机）的前提下，额外返回 `unsplit_pages`（全书所有未标 `shared` 的跨页章节起始页，默认 `owners=[1]` 整页归 B）。
+  - `GET /api/page-image` 支持可选 `top` 参数（`0.1..1.0`，默认 `1.0` 整页），供前端「🔍 漏拆快扫」网格 (`ScanStartsModal.vue`) 按需加载整页或页顶缩略图并复用 LRU 缓存。
+  - `POST /api/promote-starts` 接收 `{book, pdf_pages}`，批量将选中的未拆起点写入 `boundary_overlap.txt`、`boundary_mask.txt` 与 `review_pages.json`（初始 `confirmed=False`），并在前端切到 `未确认` 筛选队列。
+  - `POST /api/save-page` 直接编辑任意 `unsplit_pages` 中的页面时自动将其提升进入 `pages` 与 `boundary_overlap.txt`，前端 `addCutToGeometry` 在全 B 页面上落下第一条切线时自动令上半归 A、下半归 B。
+  - 筛选视图（`未确认` / `有备注` / `新增`）下，`useMaskEditor.ts` 的 `advance()` 与 `step()` 严格沿当前可见胶囊列表切换，不跳入隐藏的已确认页。
+- **OneDrive 教辅库增量写回**：`library_export.export_library()` 以每个章节块的 SHA-256 指纹（书名、块 UID、起止页、首尾遮罩、内嵌子目录、源 PDF mtime/size）比对 `_manifest.json`，仅重写发生变化的 PDF 并返回 `written_items` / `pruned_items` / `changed_books`。
+  - 支持单书 `prune=True` 仅清理该书过期旧 PDF（不触碰其他书及 `.xopp` 批注），支持 `skip_if_unchanged=True` 在零变更时跳过 `_manifest.json` 写盘。
+  - 支持 `fast_index=True`：当仅遮罩指纹变化而章节元数据/结构未变且 `math_search.db` 存在时，以 SQLite 事务原地更新 `blocks.fingerprint` 与 `meta.built_at`，避免 30+ 秒全库 FTS5 重建；目录结构变化时自动回退全量 `build_search_index`。
+  - `mask_review.py` 暴露 `POST /api/sync-library`（支持 `scope: 'book' | 'all'`、`dry_run`、`prune`），前端通过顶栏按钮 + `SyncLibraryModal.vue` 先 `dry_run` 展示差异清单，确认后增量写回。
+
 ---
 
 ## Pipeline 2.5：OneNote 预建分区组 + 空分区

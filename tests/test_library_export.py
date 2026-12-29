@@ -162,3 +162,42 @@ class ExportTests(unittest.TestCase):
         with patch.object(library_export.os,'replace',side_effect=locked_once), patch.object(library_export.time,'sleep'):
             self.export(workers=1)
         self.assertGreater(len(calls),1)
+
+    def test_single_book_prune_fast_index_and_skip_unchanged(self):
+        self.export()
+        manifest_path = self.out/'_manifest.json'
+        before_manifest = manifest_path.read_bytes()
+        unchanged = self.export(books=['主书'],prune=True,skip_if_unchanged=True,fast_index=True)
+        self.assertTrue(unchanged['unchanged'])
+        self.assertEqual(unchanged['written'],0)
+        self.assertEqual(unchanged['written_items'],[])
+        self.assertEqual(manifest_path.read_bytes(),before_manifest)
+
+        # Mask-only update uses fast SQLite fingerprint update without full FTS rebuild.
+        paths.boundary_mask_path(self.keys[0]).write_text('2|导数方法|0.62\n',encoding='utf-8')
+        preview = self.export(books=['主书'],prune=True,dry_run=True)
+        self.assertEqual(preview['written'],2)
+        self.assertEqual([i['block_id'] for i in preview['written_items']],['001','002'])
+        self.assertEqual([i['action'] for i in preview['written_items']],['updated','updated'])
+        self.assertEqual(preview['changed_books'],[self.keys[0]])
+
+        with patch('tocgen.library_export.build_search_index',side_effect=AssertionError('should use fast_index')):
+            synced = self.export(books=['主书'],prune=True,skip_if_unchanged=True,fast_index=True)
+        self.assertFalse(synced['unchanged'])
+        self.assertEqual(synced['written'],2)
+        self.assertEqual(synced['index_stats']['fast_updated'],2)
+
+        # Single-book prune cleans obsolete PDFs only for that book, leaving other books intact.
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        stale_a = self.out/'系列/主书/999-stale-a.pdf'
+        stale_b = self.out/'系列/答案/999-stale-b.pdf'
+        stale_a.write_bytes(b'old-a')
+        stale_b.write_bytes(b'old-b')
+        manifest['blocks'].append(dict(manifest['blocks'][0],book_key=self.keys[0],block_id='999',title='stale-a',rel_path='系列/主书/999-stale-a.pdf'))
+        manifest['blocks'].append(dict(manifest['blocks'][0],book_key=self.keys[1],block_id='999',title='stale-b',rel_path='系列/答案/999-stale-b.pdf'))
+        manifest_path.write_text(json.dumps(manifest),encoding='utf-8')
+        pruned = self.export(books=['主书'],prune=True,fast_index=True)
+        self.assertEqual(pruned['pruned'],1)
+        self.assertEqual([i['rel_path'] for i in pruned['pruned_items']],['系列/主书/999-stale-a.pdf'])
+        self.assertFalse(stale_a.exists())
+        self.assertTrue(stale_b.exists())

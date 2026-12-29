@@ -266,14 +266,20 @@ return {kind:'v',i:c}
     if (!validY(g, c, v)) return;
     const b = blocks(g).find((b) => b.c === c && b.y0 < v && v < b.y1);
     if (!b) return;
+    const allLast = sectionCount > 1 && g.owners.every((o) => o === sectionCount - 1);
 
       g.hcuts.push({ col: c, y: v });
       g.hcuts.sort((a, b) => a.col - b.col || a.y - b.y);
-      g.owners.splice(
-        b.i + 1,
-        0,
-        Math.min(b.owner + 1, sectionCount - 1),
-      );
+      if (allLast) {
+        for (let k = 0; k <= b.i; k++) g.owners[k] = 0;
+        g.owners.splice(b.i + 1, 0, sectionCount - 1);
+      } else {
+        g.owners.splice(
+          b.i + 1,
+          0,
+          Math.min(b.owner + 1, sectionCount - 1),
+        );
+      }
 
 enforceMonotone(g)
     return {

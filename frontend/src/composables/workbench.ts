@@ -22,6 +22,9 @@ export function createWorkbench() {
   })
   const view = ref<View>('home')
   const busy = ref(false)
+  const syncOpen = ref(false)
+  const syncBusy = ref(false)
+  const scanOpen = ref(false)
 
   function notify(text: string, w = false) {
     if (view.value === 'plan') plan.notify(text, w)
@@ -142,6 +145,20 @@ export function createWorkbench() {
     notify(result, result.startsWith('复制失败'))
   }
 
+  const openSync = () =>
+    navigate(() => {
+      mask.help = mask.adjacent = false
+      scanOpen.value = false
+      syncOpen.value = true
+    })
+
+  const openScan = () =>
+    navigate(() => {
+      mask.help = mask.adjacent = false
+      syncOpen.value = false
+      scanOpen.value = true
+    })
+
   function adjacent() {
     if (mask.adjacent) mask.adjacent = false
     else if (mask.page) return navigate(() => { mask.adjacent = true })
@@ -155,6 +172,20 @@ export function createWorkbench() {
       (e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable=true]'))
     )
       return
+    if (syncOpen.value) {
+      if (e.key.toLowerCase() === 'escape' && !syncBusy.value) {
+        e.preventDefault()
+        syncOpen.value = false
+      }
+      return
+    }
+    if (scanOpen.value) {
+      if (e.key.toLowerCase() === 'escape') {
+        e.preventDefault()
+        scanOpen.value = false
+      }
+      return
+    }
     if (view.value === 'home' || view.value === 'library' || view.value === 'toc-search') return
     if (view.value === 'chunks') return chunks.key(e)
     if (view.value === 'plan') return plan.key(e)
@@ -186,8 +217,8 @@ export function createWorkbench() {
       return
     }
     if (!mask.page) return
-    const prev = () => mask.flipPage(mask.index - 1)
-    const next = () => mask.flipPage(mask.index + 1)
+    const prev = () => mask.step(-1)
+    const next = () => mask.step(1)
     const actions: Record<string, () => void> = {
       enter: mask.advance,
       ' ': mask.advance,
@@ -210,7 +241,7 @@ export function createWorkbench() {
   }
 
   function unload(e: BeforeUnloadEvent) {
-    if (mask.dirty || mask.saving || plan.dirty || mask.dragging || busy.value) {
+    if (mask.dirty || mask.saving || plan.dirty || mask.dragging || busy.value || syncBusy.value) {
       e.preventDefault()
       e.returnValue = ''
     }
@@ -225,12 +256,17 @@ export function createWorkbench() {
     cache,
     view,
     busy,
+    syncOpen,
+    syncBusy,
+    scanOpen,
     navigate,
     init,
     choose,
     switchView,
     status,
     copy,
+    openSync,
+    openScan,
     adjacent,
     key,
     unload,

@@ -13,6 +13,7 @@ import math
 import os
 from pathlib import Path
 import tempfile
+import time
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 import webbrowser
 
@@ -410,9 +411,11 @@ def _line_key(raw):
 
 
 class ReviewApp:
-    def __init__(self, *, level=3, offset=None, cache_size=240):
+    def __init__(self, *, level=3, offset=None, cache_size=240, export_dir=None, index_db_path=None):
         self.level, self.offset = level, offset
         self.lock = split_plan.DATA_LOCK
+        self.export_dir = export_dir
+        self.index_db_path = index_db_path
         if type(cache_size) is not int or cache_size < 0:
             raise ValueError("缓存页数须为非负整数")
         self.cache_size = cache_size
@@ -632,6 +635,37 @@ class ReviewApp:
                     geometry=geo, auto_geometry=auto_geo, confirmed=bool(confirmed), note=note,
                     is_new=is_new, low_confidence=any(a is None or a.get("low_confidence", False) for a in reports),
                     reasons=list(dict.fromkeys(r for a in reports for r in (a.get("reasons", []) if a else ["missing_report"])))))
+            unsplit_raw = []
+            seen_unsplit = set(groups)
+            for (prev_e, _), (curr_e, _) in zip(emitted, emitted[1:]):
+                pr = curr_e["page"]
+                pdf_p = pr + offset
+                if pr <= prev_e["page"] or not 1 <= pdf_p <= total or pdf_p in seen_unsplit:
+                    continue
+                seen_unsplit.add(pdf_p)
+                unsplit_raw.append((pdf_p, pr, prev_e["title"], curr_e["title"]))
+            missing_unsplit = [p for p, *_ in unsplit_raw if sizes[p - 1] is None]
+            if missing_unsplit:
+                with fitz.open(paths.source_pdf(book)) as doc:
+                    for n in missing_unsplit:
+                        rect = doc[n - 1].rect
+                        sizes[n - 1] = (rect.width, rect.height)
+            unsplit_pages = []
+            for pdf_p, pr, prev_title, curr_title in unsplit_raw:
+                pw, ph = sizes[pdf_p - 1]
+                landscape = pw > ph * 1.15
+                ug = _default_page(landscape)
+                ug["owners"] = [1] * len(ug["owners"])
+                can_ex = section_ends.get((pr, curr_title, prev_title), pdf_p) > pdf_p
+                unsplit_pages.append(dict(
+                    pdf_page=pdf_p, printed_page=pr, landscape=landscape,
+                    page_width=pw, page_height=ph, can_exclude_next=can_ex,
+                    sections=[prev_title, curr_title],
+                    boundaries=[dict(page=pr, title=curr_title, same_page=False)],
+                    geometry=ug, auto_geometry=deepcopy(ug),
+                    confirmed=False, note="", is_new=False,
+                    low_confidence=False, reasons=[], unsplit=True,
+                ))
             if not state_path.exists() and migrate:
                 state = dict(version=2, pages={str(p["pdf_page"]): {k: deepcopy(p[k]) for k in ("geometry", "confirmed", "note")}
                                                for p in pages}, removed_keys=[list(k) for k in sorted(removed)],
@@ -645,7 +679,8 @@ class ReviewApp:
                 status = "done" if all(p["confirmed"] and not p["is_new"] for p in pages) else "recheck"
             if state.get("book_status") == "archived":
                 status = "archived"
-            return dict(book=book, total_pages=total, status=status, page_toc=page_toc, pages=pages)
+            return dict(book=book, total_pages=total, status=status, page_toc=page_toc,
+                        pages=pages, unsplit_pages=unsplit_pages)
 
     def get_split_plan(self, book: str) -> dict:
         with self.lock:
@@ -708,11 +743,13 @@ class ReviewApp:
         removed = {tuple(k) for k in state.get("removed_keys", [])}
         replacements = {}
         order = []
+        touched_set = touched if isinstance(touched, (set, frozenset)) else ({touched} if touched is not None else set())
         for p in detail["pages"]:
             geo, bs = p["geometry"], p["boundaries"]
             first = (bs[0]["page"], bs[0]["title"])
+            is_touched = p["pdf_page"] in touched_set
             if state.get("review_all_starts") and first not in overlap | removed and first not in expected:
-                if touched != p["pdf_page"] and not p["confirmed"]:
+                if not is_touched and not p["confirmed"]:
                     if p["note"]:
                         state.setdefault("pages", {})[str(p["pdf_page"])] = dict(
                             geometry=deepcopy(geo), confirmed=False, note=p["note"])
@@ -720,9 +757,9 @@ class ReviewApp:
                 if p["confirmed"]:
                     touched_here = True
                 else:
-                    touched_here = touched == p["pdf_page"]
+                    touched_here = is_touched
             else:
-                touched_here = touched == p["pdf_page"]
+                touched_here = is_touched
             # Only explicitly edited geometry changes sharing. Loading a legacy
             # skipped page or confirming its note must not silently change overlap.
             if touched_here and not bs[0]["same_page"]:
@@ -741,7 +778,7 @@ class ReviewApp:
             for n, (b, spec) in enumerate(zip(bs, specs)):
                 key = (b["page"], b["title"])
                 order.append(key)
-                skip = key in skipped and touched != p["pdf_page"]
+                skip = key in skipped and not is_touched
                 prefix = f"{key[0]}|{key[1]}"
                 if skip:
                     replacements[key] = f"# skipped: {prefix}"
@@ -827,6 +864,15 @@ class ReviewApp:
                     raise ValueError("未知书籍状态")
             else:
                 target = next((p for p in detail["pages"] if p["pdf_page"] == data["pdf_page"]), None)
+                promoted = False
+                if target is None and action == "save-page":
+                    target = next((p for p in detail.get("unsplit_pages", []) if p["pdf_page"] == data["pdf_page"]), None)
+                    if target is not None:
+                        promoted = True
+                        target = deepcopy(target)
+                        target.pop("unsplit", None)
+                        detail["pages"].append(target)
+                        detail["pages"].sort(key=lambda p: p["pdf_page"])
                 if target is None:
                     raise ValueError("不是有效的审核页")
                 if action == "reset-page":
@@ -840,31 +886,113 @@ class ReviewApp:
                         target["note"] = data["note"].strip()
                     if "confirmed" in data:
                         target["confirmed"] = data["confirmed"]
+                    if promoted and touched is None:
+                        touched = target["pdf_page"]
                 else:
                     raise ValueError("未知操作")
             self._persist(detail, state, touched=touched)
             refreshed = self.book(data["book"])
-            return dict(page=next((p for p in refreshed["pages"] if target and p["pdf_page"] == target["pdf_page"]), None),
-                        book_summary=self.summary(refreshed))
+            result = dict(
+                page=next((p for p in refreshed["pages"] if target and p["pdf_page"] == target["pdf_page"]), None),
+                book_summary=self.summary(refreshed),
+            )
+            if action == "save-page" and promoted:
+                result["book_detail"] = refreshed
+            return result
 
-    def page_image(self, book: str, page: int, dpi: int = 144) -> bytes:
+    def promote_starts(self, data: dict) -> dict:
+        with self.lock:
+            if not isinstance(data, dict):
+                raise ValueError("请求体须为对象")
+            book = self._book_key(data.get("book"))
+            raw_pages = data.get("pdf_pages")
+            if not isinstance(raw_pages, list) or not raw_pages or any(type(p) is not int for p in raw_pages):
+                raise ValueError("pdf_pages 须为非空整数列表")
+            detail = self.book(book, migrate=False)
+            if detail["status"] == "archived":
+                raise ValueError("已归档书籍不可加入待审队列")
+            state = _json_file(paths.boundaries_dir(book) / "review_pages.json")
+            if not state:
+                legacy = _json_file(paths.boundaries_dir(book) / "review_state.json")
+                state = dict(version=2, pages={}, removed_keys=[list(k) for raw in legacy.get("removed", {})
+                             if (k := _line_key(raw))], book_status=None, done_keys=[])
+            by_page = {p["pdf_page"]: p for p in detail.get("unsplit_pages", [])}
+            added = []
+            for pdf_p in dict.fromkeys(raw_pages):
+                cand = by_page.get(pdf_p)
+                if cand is None:
+                    continue
+                item = deepcopy(cand)
+                item.pop("unsplit", None)
+                geo = _default_page(item["landscape"])
+                if item["landscape"]:
+                    geo["owners"] = [0, 1]
+                else:
+                    geo["hcuts"] = [dict(col=0, y=0.35)]
+                    geo["owners"] = [0, 1]
+                item["geometry"] = geometry(geo, len(item["boundaries"]))
+                item["confirmed"] = False
+                detail["pages"].append(item)
+                added.append(pdf_p)
+            if not added:
+                raise ValueError("所选页面均已在审核队列中或不是有效未拆分起点")
+            detail["pages"].sort(key=lambda p: p["pdf_page"])
+            self._persist(detail, state, touched=set(added))
+            refreshed = self.book(book)
+            return dict(promoted=added, book_detail=refreshed, book_summary=self.summary(refreshed))
+
+    def sync_library(self, data: dict) -> dict:
+        from . import library_export
+        if not isinstance(data, dict):
+            raise ValueError("请求体须为对象")
+        scope = data.get("scope") or ("book" if data.get("book") else "all")
+        if scope not in ("book", "all"):
+            raise ValueError("同步范围须为 book 或 all")
+        dry_run = bool(data.get("dry_run", False))
+        prune = bool(data.get("prune", True))
+        books = None
+        if scope == "book":
+            books = [self._book_key(data.get("book"))]
+        kwargs = dict(books=books, prune=prune, dry_run=dry_run, skip_if_unchanged=True, fast_index=True)
+        if self.export_dir is not None:
+            kwargs["output_dir"] = self.export_dir
+        if self.index_db_path is not None:
+            kwargs["index_db_path"] = self.index_db_path
+        started = time.monotonic()
+        try:
+            result = library_export.export_library(**kwargs)
+        except LookupError as exc:
+            raise ValueError("该书已归档或不在活跃书目中，无法同步到 OneDrive 教辅库") from exc
+        result["scope"] = scope
+        result["elapsed_ms"] = round((time.monotonic() - started) * 1000)
+        return result
+
+    def page_image(self, book: str, page: int, dpi: int = 144, top: float = 1.0) -> bytes:
         with self.lock:
             self._book_key(book)
             if type(page) is not int or page < 1:
                 raise ValueError("PDF 页码越界")
             if type(dpi) is not int or not 36 <= dpi <= 200:
                 raise ValueError("DPI 须在 36 到 200 之间")
+            if isinstance(top, bool) or not isinstance(top, (int, float)) or not math.isfinite(top) or not 0.1 <= top <= 1.0:
+                raise ValueError("top 须在 0.1 到 1.0 之间")
+            top = round(float(top), 2)
             source = paths.source_pdf(book)
             stat = source.stat()
-            key = (str(source.resolve()), stat.st_mtime_ns, stat.st_size, page, dpi)
+            key = (str(source.resolve()), stat.st_mtime_ns, stat.st_size, page, dpi, top)
             if key in self.images:
                 self.images.move_to_end(key)
                 return self.images[key]
             with fitz.open(source) as doc:
                 if not 1 <= page <= len(doc):
                     raise ValueError("PDF 页码越界")
-                result = doc[page - 1].get_pixmap(matrix=fitz.Matrix(dpi / 72, dpi / 72),
-                                                 alpha=False).tobytes("png")
+                pdf_page = doc[page - 1]
+                clip = None
+                if top < 1.0:
+                    r = pdf_page.rect
+                    clip = fitz.Rect(r.x0, r.y0, r.x1, r.y0 + r.height * top)
+                result = pdf_page.get_pixmap(matrix=fitz.Matrix(dpi / 72, dpi / 72),
+                                             clip=clip, alpha=False).tobytes("png")
             self.images[key] = result
             self.images.move_to_end(key)
             while len(self.images) > self.cache_size or sum(map(len, self.images.values())) > IMAGE_CACHE_BYTES:
@@ -905,7 +1033,8 @@ def make_handler(app: ReviewApp):
                     self.json_response(200, app.get_split_plan(query["book"][0]))
                 elif url.path == "/api/page-image":
                     self.respond(200, app.page_image(query["book"][0], int(query["page"][0]),
-                                                    int(query.get("dpi", ["144"])[0])),
+                                                    int(query.get("dpi", ["144"])[0]),
+                                                    float(query.get("top", ["1"])[0])),
                                  "image/png", cached=True)
                 elif not url.path.startswith("/api/") and (file := _static_file(url.path)):
                     mime = _STATIC_TYPES.get(file.suffix.lower(), "application/octet-stream")
@@ -929,14 +1058,23 @@ def make_handler(app: ReviewApp):
                     self.json_response(403, dict(error="不接受跨站写入"))
                     return
                 action = urlsplit(self.path).path.removeprefix("/api/")
-                if action not in {"save-page", "reset-page", "book-status", "split-plan", "review-starts"}:
+                if action not in {"save-page", "reset-page", "book-status", "split-plan", "review-starts", "promote-starts", "sync-library"}:
                     self.json_response(404, dict(error="未找到接口"))
                     return
                 data = _http.read_json(self)
                 if data is None:
                     return
-                self.json_response(200, app.review_starts(data["book"]) if action == "review-starts" else app.save_split_plan(data) if action == "split-plan"
-                                   else app.update(action, data))
+                if action == "review-starts":
+                    payload = app.review_starts(data["book"])
+                elif action == "promote-starts":
+                    payload = app.promote_starts(data)
+                elif action == "split-plan":
+                    payload = app.save_split_plan(data)
+                elif action == "sync-library":
+                    payload = app.sync_library(data)
+                else:
+                    payload = app.update(action, data)
+                self.json_response(200, payload)
             except FileNotFoundError as e:
                 self.json_response(404, dict(error=str(e)))
             except (ValueError, KeyError, TypeError, IndexError, OverflowError) as e:

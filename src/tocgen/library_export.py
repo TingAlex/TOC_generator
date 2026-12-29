@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import sqlite3
 import tempfile
+import threading
 import time
 import fitz
 from . import catalog, library, paths, shelf_meta, study
@@ -18,6 +19,7 @@ DEFAULT_LIBRARY_DIR = Path(r'C:\Users\tinga\OneDrive\高中数学教辅库')
 DEFAULT_INDEX_DB = Path(os.environ.get('LOCALAPPDATA') or (Path.home() / 'AppData' / 'Local')) / 'OpusMathSearch' / 'math_search.db'
 MANIFEST_FILENAME = '_manifest.json'
 SCHEMA_VERSION = 1
+_EXPORT_LOCK = threading.RLock()
 
 
 def sanitize_block_filename(block_id: str, title: str) -> str:
@@ -73,95 +75,178 @@ def _atomic(path, data):
         Path(name).unlink(missing_ok=True)
 
 
-def export_library(output_dir=DEFAULT_LIBRARY_DIR, index_db_path=DEFAULT_INDEX_DB, *, books=None, workers=4, prune=False, dry_run=False, rebuild_index=True, index_only=False) -> dict:
-    output_dir, index_db_path = Path(output_dir).resolve(), Path(index_db_path).resolve()
-    manifest_path = output_dir / MANIFEST_FILENAME
-    previous = json.loads(manifest_path.read_text(encoding='utf-8')) if manifest_path.exists() else dict(books={},blocks=[])
-    summary = dict(book_count=0,block_count=0,written=0,skipped=0,pruned=0,errors=[],manifest_path=str(manifest_path),index_db_path=str(index_db_path),index_stats={},dry_run=dry_run)
-    if index_only:
-        if not manifest_path.exists():
-            raise FileNotFoundError(manifest_path)
-        summary.update(book_count=len(previous['books']),block_count=len(previous['blocks']))
+def _fast_update_index_fingerprints(index_db_path: Path, previous_blocks: list[dict], combined: list[dict]) -> dict | None:
+    if not index_db_path.is_file() or len(previous_blocks) != len(combined):
+        return None
+    prev_map = {(b['book_key'], b['block_id']): b for b in previous_blocks}
+    updates = []
+    for b in combined:
+        old = prev_map.get((b['book_key'], b['block_id']))
+        if old is None:
+            return None
+        if {k: v for k, v in old.items() if k != 'fingerprint'} != {k: v for k, v in b.items() if k != 'fingerprint'}:
+            return None
+        if old.get('fingerprint') != b.get('fingerprint'):
+            updates.append((b['fingerprint'], b['book_key'], b['block_id']))
+    conn = sqlite3.connect(index_db_path, timeout=5.0)
+    try:
+        meta = dict(conn.execute('SELECT key, value FROM meta').fetchall())
+        if int(meta.get('schema_version') or 0) != SCHEMA_VERSION or int(meta.get('block_count') or -1) != len(combined):
+            return None
+        with conn:
+            if updates:
+                conn.executemany('UPDATE blocks SET fingerprint=? WHERE book_key=? AND block_id=?', updates)
+            conn.execute('INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)', ('built_at', _now()))
+        return dict(
+            block_count=int(meta.get('block_count') or len(combined)),
+            ocr_block_count=int(meta.get('ocr_block_count') or 0),
+            page_count=int(meta.get('page_count') or 0),
+            companion_count=int(meta.get('companion_count') or 0),
+            fast_updated=len(updates),
+        )
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+
+
+def export_library(output_dir=DEFAULT_LIBRARY_DIR, index_db_path=DEFAULT_INDEX_DB, *, books=None, workers=4, prune=False, dry_run=False, rebuild_index=True, index_only=False, skip_if_unchanged=False, fast_index=False) -> dict:
+    with _EXPORT_LOCK:
+        output_dir, index_db_path = Path(output_dir).resolve(), Path(index_db_path).resolve()
+        manifest_path = output_dir / MANIFEST_FILENAME
+        previous = json.loads(manifest_path.read_text(encoding='utf-8')) if manifest_path.exists() else dict(books={},blocks=[])
+        summary = dict(
+            book_count=0,
+            block_count=0,
+            written=0,
+            skipped=0,
+            pruned=0,
+            written_items=[],
+            pruned_items=[],
+            changed_books=[],
+            unchanged=False,
+            errors=[],
+            output_dir=str(output_dir),
+            manifest_path=str(manifest_path),
+            index_db_path=str(index_db_path),
+            index_stats={},
+            dry_run=dry_run,
+        )
+        if index_only:
+            if not manifest_path.exists():
+                raise FileNotFoundError(manifest_path)
+            summary.update(book_count=len(previous['books']),block_count=len(previous['blocks']))
+            if not dry_run:
+                summary['index_stats'] = build_search_index(previous['blocks'],index_db_path,library_dir=output_dir)
+            return summary
+        active = catalog.active_books()
+        selected = list(active)
+        if books is not None:
+            selected = []
+            for needle in books:
+                hits = [needle] if needle in active else [k for k in active if needle in k]
+                if len(hits) != 1:
+                    raise LookupError(f'{needle!r}: expected one active book, found {hits}')
+                if hits[0] not in selected:
+                    selected.append(hits[0])
+        profiles = catalog.load_catalog()['books'].copy()
+        for key in active:
+            if key not in profiles:
+                profiles[key] = catalog.infer_book_profile(key)
+        metas = shelf_meta.resolve_effective_meta(active,profiles)
+        old = {(b['book_key'],b['block_id']):b for b in previous['blocks']}
+        def run(key):
+            entries, written, skipped, written_items = [],0,0,[]
+            blocks,items,masks = library._layout(key)
+            source = paths.source_pdf(key)
+            stat,p = source.stat(),profiles[key]
+            names = set()
+            with fitz.open(source) as src:
+                for b in blocks:
+                    name = sanitize_block_filename(b['block_id'],b['title'])
+                    if name.casefold() in names:
+                        raise ValueError(f'Duplicate filename: {name}')
+                    names.add(name.casefold())
+                    dest = paths.within(output_dir / Path(*key.split('/')) / name,output_dir)
+                    sub_toc = build_block_toc(b,items)
+                    fp = hashlib.sha256(_json([key,b['block_uid'],b['pdf_start'],b['pdf_end'],masks.get((b['seq']-1,'start')),masks.get((b['seq']-1,'end')),sub_toc,stat.st_mtime_ns,stat.st_size]).encode()).hexdigest()
+                    rel = dest.relative_to(output_dir).as_posix()
+                    entry = dict(b,book_key=key,book_title=p['title'],series=p['series'],role=p['role'],role_order=catalog.ROLE_ORDER[p['role']],stage_label=library.STAGES[p['role']],difficulty=p['difficulty'],topics_json=_json(p['topics']),**metas[key],pdf_path=str(dest),rel_path=rel,fingerprint=fp)
+                    prior = old.get((key,b['block_id']),{})
+                    if dest.is_file() and prior.get('fingerprint') == fp and prior.get('rel_path') == rel:
+                        skipped += 1
+                    else:
+                        if not dry_run:
+                            with fitz.open() as tmp:
+                                tmp.insert_pdf(src,from_page=b['pdf_start']-1,to_page=b['pdf_end']-1)
+                                library._apply(tmp,b,masks)
+                                tmp.set_toc(sub_toc)
+                                data = tmp.tobytes(garbage=3,deflate=True)
+                            _atomic(dest,data)
+                        written += 1
+                        written_items.append(dict(
+                            book_key=key,
+                            block_id=b['block_id'],
+                            title=b['title'],
+                            rel_path=rel,
+                            action='updated' if (prior or dest.is_file()) else 'added',
+                        ))
+                    entries.append(entry)
+            return entries,written,skipped,written_items
+        results = {}
+        with ThreadPoolExecutor(max_workers=max(1,workers)) as pool:
+            futures = [(key,pool.submit(run,key)) for key in selected]
+            for key,future in futures:
+                try:
+                    entries,written,skipped,written_items = future.result()
+                    results[key] = entries
+                    summary['written'] += written
+                    summary['skipped'] += skipped
+                    summary['written_items'].extend(written_items)
+                except Exception as exc:
+                    summary['errors'].append(dict(book_key=key,error=str(exc)))
+        combined = [b for b in previous['blocks'] if b['book_key'] not in results and (books is not None or b['book_key'] in selected)]
+        combined += [b for entries in results.values() for b in entries]
+        combined.sort(key=lambda b:(b['book_key'],b['block_id']))
+        if prune:
+            current = {b['rel_path'] for b in combined}
+            for b in previous['blocks']:
+                if books is not None and b['book_key'] not in results:
+                    continue
+                if b['rel_path'] not in current:
+                    dest = paths.within(output_dir / b['rel_path'],output_dir)
+                    if dest.suffix.lower() == '.pdf' and dest.is_file():
+                        if not dry_run:
+                            dest.unlink()
+                        summary['pruned'] += 1
+                        summary['pruned_items'].append(dict(
+                            book_key=b['book_key'],
+                            block_id=b['block_id'],
+                            title=b.get('title', ''),
+                            rel_path=b['rel_path'],
+                        ))
+        summary['written_items'].sort(key=lambda i:(i['book_key'],i['block_id']))
+        summary['pruned_items'].sort(key=lambda i:(i['book_key'],i['block_id']))
+        summary['changed_books'] = sorted({i['book_key'] for i in summary['written_items']} | {i['book_key'] for i in summary['pruned_items']})
+        book_map = {k:profiles.get(k,previous['books'].get(k,{})) for k in sorted({b['book_key'] for b in combined})}
+        summary.update(book_count=len(book_map),block_count=len(combined))
         if not dry_run:
-            summary['index_stats'] = build_search_index(previous['blocks'],index_db_path,library_dir=output_dir)
+            no_changes = (
+                skip_if_unchanged
+                and summary['written'] == 0
+                and summary['pruned'] == 0
+                and not summary['errors']
+                and manifest_path.exists()
+                and (not rebuild_index or index_db_path.exists())
+            )
+            if no_changes:
+                summary['unchanged'] = True
+            else:
+                _atomic(manifest_path,(_json(dict(version=1,generated_at=_now(),library_dir=str(output_dir),books=book_map,blocks=combined))+'\n').encode())
+                if rebuild_index:
+                    fast = _fast_update_index_fingerprints(index_db_path, previous['blocks'], combined) if fast_index else None
+                    summary['index_stats'] = fast if fast is not None else build_search_index(combined,index_db_path,library_dir=output_dir)
         return summary
-    active = catalog.active_books()
-    selected = list(active)
-    if books is not None:
-        selected = []
-        for needle in books:
-            hits = [needle] if needle in active else [k for k in active if needle in k]
-            if len(hits) != 1:
-                raise LookupError(f'{needle!r}: expected one active book, found {hits}')
-            if hits[0] not in selected:
-                selected.append(hits[0])
-    profiles = catalog.load_catalog()['books'].copy()
-    for key in active:
-        if key not in profiles:
-            profiles[key] = catalog.infer_book_profile(key)
-    metas = shelf_meta.resolve_effective_meta(active,profiles)
-    old = {(b['book_key'],b['block_id']):b for b in previous['blocks']}
-    def run(key):
-        entries, written, skipped = [],0,0
-        blocks,items,masks = library._layout(key)
-        source = paths.source_pdf(key)
-        stat,p = source.stat(),profiles[key]
-        names = set()
-        with fitz.open(source) as src:
-            for b in blocks:
-                name = sanitize_block_filename(b['block_id'],b['title'])
-                if name.casefold() in names:
-                    raise ValueError(f'Duplicate filename: {name}')
-                names.add(name.casefold())
-                dest = paths.within(output_dir / Path(*key.split('/')) / name,output_dir)
-                sub_toc = build_block_toc(b,items)
-                fp = hashlib.sha256(_json([key,b['block_uid'],b['pdf_start'],b['pdf_end'],masks.get((b['seq']-1,'start')),masks.get((b['seq']-1,'end')),sub_toc,stat.st_mtime_ns,stat.st_size]).encode()).hexdigest()
-                rel = dest.relative_to(output_dir).as_posix()
-                entry = dict(b,book_key=key,book_title=p['title'],series=p['series'],role=p['role'],role_order=catalog.ROLE_ORDER[p['role']],stage_label=library.STAGES[p['role']],difficulty=p['difficulty'],topics_json=_json(p['topics']),**metas[key],pdf_path=str(dest),rel_path=rel,fingerprint=fp)
-                prior = old.get((key,b['block_id']),{})
-                if dest.is_file() and prior.get('fingerprint') == fp and prior.get('rel_path') == rel:
-                    skipped += 1
-                else:
-                    if not dry_run:
-                        with fitz.open() as tmp:
-                            tmp.insert_pdf(src,from_page=b['pdf_start']-1,to_page=b['pdf_end']-1)
-                            library._apply(tmp,b,masks)
-                            tmp.set_toc(sub_toc)
-                            data = tmp.tobytes(garbage=3,deflate=True)
-                        _atomic(dest,data)
-                    written += 1
-                entries.append(entry)
-        return entries,written,skipped
-    results = {}
-    with ThreadPoolExecutor(max_workers=max(1,workers)) as pool:
-        futures = [(key,pool.submit(run,key)) for key in selected]
-        for key,future in futures:
-            try:
-                entries,written,skipped = future.result()
-                results[key] = entries
-                summary['written'] += written
-                summary['skipped'] += skipped
-            except Exception as exc:
-                summary['errors'].append(dict(book_key=key,error=str(exc)))
-    combined = [b for b in previous['blocks'] if b['book_key'] not in results and (books is not None or b['book_key'] in selected)]
-    combined += [b for entries in results.values() for b in entries]
-    combined.sort(key=lambda b:(b['book_key'],b['block_id']))
-    if prune and books is None:
-        current = {b['rel_path'] for b in combined}
-        for b in previous['blocks']:
-            if b['rel_path'] not in current:
-                dest = paths.within(output_dir / b['rel_path'],output_dir)
-                if dest.suffix.lower() == '.pdf' and dest.is_file():
-                    if not dry_run:
-                        dest.unlink()
-                    summary['pruned'] += 1
-    book_map = {k:profiles.get(k,previous['books'].get(k,{})) for k in sorted({b['book_key'] for b in combined})}
-    summary.update(book_count=len(book_map),block_count=len(combined))
-    if not dry_run:
-        _atomic(manifest_path,(_json(dict(version=1,generated_at=_now(),library_dir=str(output_dir),books=book_map,blocks=combined))+'\n').encode())
-        if rebuild_index:
-            summary['index_stats'] = build_search_index(combined,index_db_path,library_dir=output_dir)
-    return summary
 
 
 def _read_ocr(path):

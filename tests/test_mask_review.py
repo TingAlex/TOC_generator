@@ -50,7 +50,9 @@ class ReviewTests(unittest.TestCase):
         self.addCleanup(p.stop)
         self.book = '系列/测试'
         self.make_book(self.book)
-        self.app = mr.ReviewApp(cache_size=2)
+        self.export_dir = self.root / 'export'
+        self.index_db = self.root / 'math_search.db'
+        self.app = mr.ReviewApp(cache_size=2, export_dir=self.export_dir, index_db_path=self.index_db)
         self.server = mr.create_server(port=0, app=self.app)
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={'poll_interval': .01})
         self.thread.start()
@@ -848,6 +850,71 @@ console.log(JSON.stringify(cases.map(args=>compilePage(...args))));
         code='import sys; import tocgen.mask_review, tocgen.library_api, tocgen.library; assert not any(n.startswith(("paddle", "tocgen.mask_auto")) for n in sys.modules)'
         r=subprocess.run([sys.executable,'-c',code],capture_output=True,text=True)
         self.assertEqual(r.returncode,0,r.stderr)
+
+    def test_sync_library_endpoint(self):
+        with patch.dict('os.environ', TOCGEN_OCR_VL_DIR=str(self.root / 'ocr')):
+            preview = self.request('/api/sync-library', dict(book=self.book, scope='book', dry_run=True))
+            self.assertEqual(preview['scope'], 'book')
+            self.assertTrue(preview['dry_run'])
+            self.assertEqual(preview['written'], 4)
+            self.assertFalse(self.export_dir.exists())
+
+            first = self.request('/api/sync-library', dict(book=self.book, scope='book', dry_run=False))
+            self.assertEqual(first['written'], 4)
+            self.assertFalse(first['unchanged'])
+            self.assertTrue((self.export_dir / '_manifest.json').is_file())
+            self.assertTrue(self.index_db.is_file())
+
+            again = self.request('/api/sync-library', dict(book=self.book, scope='book', dry_run=False))
+            self.assertEqual(again['written'], 0)
+            self.assertTrue(again['unchanged'])
+
+            # Adjust one boundary mask and verify only the 2 affected PDFs are rewritten.
+            self.detail()
+            self.save(pdf_page=2, geometry=band(.62, .07, .93), confirmed=True)
+            diff = self.request('/api/sync-library', dict(book=self.book, scope='book', dry_run=True))
+            self.assertEqual(diff['written'], 2)
+            self.assertEqual(diff['skipped'], 2)
+            synced = self.request('/api/sync-library', dict(book=self.book, scope='book', dry_run=False))
+            self.assertEqual(synced['written'], 2)
+            self.assertEqual(synced['index_stats']['fast_updated'], 2)
+
+            # Archived book returns 400; invalid scope returns 400.
+            self.request('/api/book-status', dict(book=self.book, action='archive'))
+            self.request('/api/sync-library', dict(book=self.book, scope='book', dry_run=True), expected=400)
+            self.request('/api/sync-library', dict(scope='invalid'), expected=400)
+
+    def test_unsplit_starts_thumbnail_and_promote_flows(self):
+        # Remove one boundary from overlap so it appears as an unsplit start.
+        paths.boundary_overlap_path(self.book).write_text('1|纵向边界\n', encoding='utf-8')
+        d = self.detail()
+        self.assertEqual([p['pdf_page'] for p in d['pages']], [2])
+        self.assertEqual([p['pdf_page'] for p in d['unsplit_pages']], [3, 4])
+        self.assertTrue(all(p['unsplit'] for p in d['unsplit_pages']))
+        self.assertEqual(d['unsplit_pages'][0]['geometry']['owners'], [1, 1])  # landscape p3
+        self.assertEqual(d['unsplit_pages'][1]['geometry']['owners'], [1])     # portrait p4
+
+        # Top-crop thumbnail endpoint returns a shorter PNG than full-page render.
+        full = self.request('/api/page-image?' + urlencode({'book': self.book, 'page': 4, 'dpi': 72}))
+        crop = self.request('/api/page-image?' + urlencode({'book': self.book, 'page': 4, 'dpi': 72, 'top': '0.45'}))
+        with fitz.open(stream=full, filetype='png') as df, fitz.open(stream=crop, filetype='png') as dc:
+            self.assertLess(dc[0].rect.height, df[0].rect.height * 0.55)
+        self.request('/api/page-image?' + urlencode({'book': self.book, 'page': 4, 'dpi': 72, 'top': '0.05'}), expected=400)
+
+        # Direct save-page on an unsplit start promotes it into overlap + pages.
+        res = self.save(pdf_page=4, geometry=band(.3, .05, .95), confirmed=True)
+        self.assertIn('book_detail', res)
+        self.assertIn((3, '第三边界'), split.load_boundary_overlap(self.book))
+        self.assertEqual([p['pdf_page'] for p in res['book_detail']['unsplit_pages']], [3])
+
+        # Batch promote-starts promotes remaining unsplit page (p3) into pending review.
+        promoted = self.request('/api/promote-starts', dict(book=self.book, pdf_pages=[3]))
+        self.assertEqual(promoted['promoted'], [3])
+        self.assertEqual(promoted['book_detail']['unsplit_pages'], [])
+        self.assertIn((2, '双页边界'), split.load_boundary_overlap(self.book))
+        p3 = next(p for p in promoted['book_detail']['pages'] if p['pdf_page'] == 3)
+        self.assertFalse(p3['confirmed'])
+        self.assertEqual(p3['geometry']['owners'], [0, 1])
 
 class GeometryTests(unittest.TestCase):
     def test_is_all_prev_variants(self):

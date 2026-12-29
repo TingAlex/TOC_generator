@@ -12,6 +12,8 @@ import LibraryView from './components/library/LibraryView.vue'
 import TocSearchView from './components/library/TocSearchView.vue'
 import AdjacentModal from './components/modals/AdjacentModal.vue'
 import ShortcutHelpModal from './components/modals/ShortcutHelpModal.vue'
+import SyncLibraryModal from './components/modals/SyncLibraryModal.vue'
+import ScanStartsModal from './components/modals/ScanStartsModal.vue'
 
 import { api } from './lib/api'
 import { libraryApi } from './lib/libraryApi'
@@ -107,9 +109,12 @@ onUnmounted(() => {
           ? '暂无已标记的共享页。如需逐节检查，可加载全部章节起始页。'
           : '没有可审核的边界页'
       }}
+      <button style="pointer-events:auto" v-if="app.books.active && app.mask.unsplitPages.length" @click="app.openScan()">🔍 漏拆快扫 ({{ app.mask.unsplitPages.length }})</button>
       <button style="pointer-events:auto" v-if="app.books.active" @click="reviewStarts">检查全部章节起点</button>
     </div>
     <ShortcutHelpModal v-if="app.mask.help" />
     <AdjacentModal v-if="app.mask.adjacent" />
+    <SyncLibraryModal v-if="app.syncOpen" />
+    <ScanStartsModal v-if="app.scanOpen" />
   </Teleport>
 </template>
