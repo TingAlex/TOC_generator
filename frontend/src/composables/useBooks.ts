@@ -1,5 +1,7 @@
 import {computed,reactive,ref} from 'vue'
 import {api} from '../lib/api'
+import {libraryApi} from '../lib/libraryApi'
+import type {ShelfBookMeta} from '../lib/libraryTypes'
 import type {BookDetail, BookSummary,StatusAction} from '../lib/types'
   const names = {
     recheck: "★ 需复查",
@@ -11,14 +13,45 @@ import type {BookDetail, BookSummary,StatusAction} from '../lib/types'
 
 export function useBooks(){
 const list=ref<BookSummary[]>([]), detail=ref<BookDetail>(), search=ref(''),dataDir=ref('')
+const shelfMeta=ref<Record<string,ShelfBookMeta>>({})
+const onlyStarred=ref(false)
 const collapsed=reactive(new Set(['done','archived']))
-const groups=computed(()=>Object.entries(names).map(([key,label])=>({key,label,books:list.value.filter(b=>b.status===key&&b.book.toLowerCase().includes(search.value.toLowerCase()))})))
+const groups=computed(()=>Object.entries(names).map(([key,label])=>{
+  const q=search.value.toLowerCase()
+  const books=list.value.filter(b=>{
+    if(b.status!==key) return false
+    const meta=shelfMeta.value[b.book]
+    if(onlyStarred.value && !meta?.starred) return false
+    // Collapse companion books (answer / i练习 / supplement) under their main book when not searching
+    if(!q && meta?.parent_book_key && list.value.some(x=>x.book===meta.parent_book_key)) return false
+    return !q || b.book.toLowerCase().includes(q)
+  })
+  return {key,label,books}
+}))
 const active=computed(()=>detail.value?.book??'')
+async function loadShelfMeta(){
+  try{
+    const res=await libraryApi.shelfMeta()
+    shelfMeta.value=res.books||{}
+  }catch{}
+}
+async function toggleStar(bookKey:string){
+  const cur=Boolean(shelfMeta.value[bookKey]?.starred)
+  try{
+    const res=await libraryApi.updateShelfMeta({book:bookKey,starred:!cur})
+    if(!shelfMeta.value[bookKey]){
+      shelfMeta.value[bookKey]={starred:res.starred,parent_book_key:null,companion_kind:null,companion_label:'',companions:[],box_stats:{curated_chunks:0,starred_chunks:0,curated_pages:0,paired_questions:0}}
+    }else{
+      shelfMeta.value[bookKey].starred=res.starred
+    }
+  }catch{}
+}
 async function load(){
  const r=await api.books()
  // Old servers may include stale review snapshots. Verify flagged books
  // against their current boundaries without blocking the selected book.
  list.value=r.books;dataDir.value=r.data_dir
+ void loadShelfMeta()
  void verifyFlags(list.value.filter(b=>b.status==='recheck' && b.new_pages===0 && b.confirmed<b.pages))
  return list.value.find(b=>b.book===new URLSearchParams(location.search).get('book'))??list.value[0]
 }
@@ -72,6 +105,6 @@ async function copy(text:string,key:string){
 if(ok){copied.value=key;clearTimeout(timer);timer=setTimeout(()=>copied.value='',1400)}
 return ok?'已复制书名：'+text:'复制失败，请手动选中标题复制'
 }
-return reactive({list,detail,active,search,dataDir,collapsed,groups,load,update,status,unfinished,copied,copy})
+return reactive({list,detail,active,search,dataDir,shelfMeta,onlyStarred,collapsed,groups,load,loadShelfMeta,toggleStar,update,status,unfinished,copied,copy})
 }
 export type Books=ReturnType<typeof useBooks>

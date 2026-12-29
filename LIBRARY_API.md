@@ -24,8 +24,10 @@ uv run toc-library-serve --host 127.0.0.1 --port 8771
 | 方法 | 路径 | 参数及用途 |
 | --- | --- | --- |
 | GET | /api/lib/health | 无。返回 `ok`、`book_count`、`binding_count`、`data_dir`、`onenote_available` |
-| GET | /api/lib/books | 无。列出在用书籍及画像 |
-| GET | /api/lib/book | `book`，查看目录与虚拟块 |
+| GET | /api/lib/books | 无。列出在用书籍及画像（含 `starred`、`parent_book_key`、`companion_kind`、`companion_label`、`companions`、`box_stats`） |
+| GET | /api/lib/book | `book`，查看目录与虚拟块（含书架主从与星标字段） |
+| GET | /api/lib/shelf-meta | 无。返回全部书目的星标、主从收纳关系与精修统计 |
+| POST | /api/lib/shelf-meta | `book`、`starred?`、`parent_book_key?`（传 `null` 或 `""` 可解除默认收纳）、`companion_kind?`（`answer` / `practice` / `supplement`）、`companion_label?` |
 | POST | /api/lib/catalog | `book`、`patch`，例如 `{"book":"书名","patch":{"difficulty":3}}`。此路径不支持 GET |
 | GET | /api/lib/plan | `q`、`topic?`，按专题规划书架 |
 | GET | /api/lib/toc-search | `q`、`book?`、`limit=120`（1–500）、`study?`（传 1 开启学习检索） |

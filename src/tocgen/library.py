@@ -171,18 +171,51 @@ def _match_book_bindings(key: str, blocks: list[dict], all_bindings: list[dict])
 
 
 def book_detail(book_key: str, *, level=3):
-    from . import onenote_blocks
+    from . import expert_db, onenote_blocks, shelf_meta
     key = _book(book_key)
     blocks, items, _ = _layout(key, level)
-    profile = catalog.load_catalog()['books'].get(key) or catalog.infer_book_profile(key, items)
+    cat_books = catalog.load_catalog()['books']
+    profile = cat_books.get(key) or catalog.infer_book_profile(key, items)
     matched, detached = _match_book_bindings(key, blocks, onenote_blocks.load_bindings())
+    try:
+        known_keys = list(dict.fromkeys([key, *cat_books.keys()]))
+        profiles_map = {k: cat_books.get(k) or (profile if k == key else {}) for k in known_keys}
+        light_books = [
+            dict(
+                book_key=k,
+                title=(profiles_map[k] or {}).get('title') or k.rsplit('/', 1)[-1],
+                profile=profiles_map[k],
+                has_source_pdf=True,
+            )
+            for k in known_keys
+        ]
+        try:
+            box_stats = expert_db.book_box_stats()
+        except Exception:
+            box_stats = {}
+        me = next(
+            (x for x in shelf_meta.enrich_books_with_shelf_meta(light_books, box_stats) if x['book_key'] == key),
+            None,
+        )
+    except Exception:
+        me = None
+    if me:
+        extra = {k: me.get(k) for k in ('starred', 'parent_book_key', 'companion_kind', 'companion_label', 'companions', 'box_stats')}
+    else:
+        meta = shelf_meta.resolve_effective_meta([key], {key: profile})[key]
+        try:
+            stats = expert_db.book_box_stats().get(key)
+        except Exception:
+            stats = None
+        stats = stats or {'curated_chunks': 0, 'starred_chunks': 0, 'curated_pages': 0, 'paired_questions': 0}
+        extra = dict(meta, companions=[], box_stats=stats)
     return dict(book_key=key, title=profile['title'], profile=profile,
                 blocks=[dict(b, binding=matched.get(b['block_uid'])) for b in blocks],
-                detached_bindings=detached, toc_items=items)
+                detached_bindings=detached, toc_items=items, **extra)
 
 
 def list_books():
-    from . import onenote_blocks
+    from . import expert_db, onenote_blocks, shelf_meta
     data = catalog.load_catalog()
     counts = {}
     for binding in onenote_blocks.load_bindings():
@@ -206,6 +239,11 @@ def list_books():
             except (OSError, ValueError, RuntimeError) as e:
                 item['unavailable_reason'] = f'无法读取书籍元数据：{e}'
         books.append(item)
+    try:
+        box_stats = expert_db.book_box_stats()
+    except Exception:
+        box_stats = {}
+    books = shelf_meta.enrich_books_with_shelf_meta(books, box_stats)
     return dict(books=books, catalog_synced_at=data.get('synced_at'))
 
 
@@ -818,7 +856,8 @@ def plan_topic_shelf(query: str, *, topic_hint: str | None = None, max_books: in
         expert_signals = {}
     results = []
     unavailable_books = []
-    for key in catalog.active_books():
+    active_keys = catalog.active_books()
+    for key in active_keys:
         p = data['books'].get(key)
         if p is None:
             p = catalog.infer_book_profile(key, toc.load_file(paths.toc_parsed_path(key)))
@@ -869,6 +908,64 @@ def plan_topic_shelf(query: str, *, topic_hint: str | None = None, max_books: in
                             matched_block_ids=[b['block_id'] for b in matches], matched_blocks=matches,
                             score=sum(b['score'] for b in matches)+len(name_hits)))
     results.sort(key=lambda b: (catalog.ROLE_ORDER[b['profile']['role']], b['profile']['difficulty'], -b['score'], b['title']))
+    # Attach shelf metadata (starred / companions / box_stats) without re-reading bindings or PDF headers
+    try:
+        from . import shelf_meta
+        profiles_map = {}
+        for k in active_keys:
+            prof = data['books'].get(k)
+            if prof is None:
+                try:
+                    prof = catalog.infer_book_profile(k, toc.load_file(paths.toc_parsed_path(k)))
+                except (OSError, ValueError):
+                    prof = {}
+            profiles_map[k] = prof
+        light_books = [
+            dict(
+                book_key=k,
+                title=(profiles_map[k] or {}).get('title') or k.rsplit('/', 1)[-1],
+                profile=profiles_map[k],
+                has_source_pdf=True,
+            )
+            for k in active_keys
+        ]
+        try:
+            box_stats = expert_db.book_box_stats()
+        except Exception:
+            box_stats = {}
+        shelf_by_key = {
+            x['book_key']: x
+            for x in shelf_meta.enrich_books_with_shelf_meta(light_books, box_stats)
+        }
+    except Exception:
+        shelf_by_key = {}
+    for b in results:
+        meta = shelf_by_key.get(b['book_key']) or {}
+        b['starred'] = bool(meta.get('starred', False))
+        b['parent_book_key'] = meta.get('parent_book_key')
+        b['companion_kind'] = meta.get('companion_kind')
+        b['companion_label'] = meta.get('companion_label') or ''
+        b['companions'] = meta.get('companions') or []
+        b['box_stats'] = meta.get('box_stats') or {'curated_chunks': 0, 'starred_chunks': 0, 'curated_pages': 0, 'paired_questions': 0}
+        b['companion_hits'] = []
+
+    if '答案' not in query:
+        by_key = {b['book_key']: b for b in results}
+        merged = []
+        for b in results:
+            parent_key = b.get('parent_book_key')
+            if parent_key and parent_key in by_key:
+                by_key[parent_key]['companion_hits'].append(dict(
+                    book_key=b['book_key'],
+                    title=b['title'],
+                    label=b.get('companion_label') or b['title'],
+                    kind=b.get('companion_kind') or 'supplement',
+                    matched_blocks=b['matched_blocks'][:4],
+                ))
+                continue
+            merged.append(b)
+        results = merged
+
     results = results[:max_books]
     for i, b in enumerate(results, 1):
         b['step'] = i

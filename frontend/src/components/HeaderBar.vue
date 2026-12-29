@@ -24,7 +24,7 @@ const copyKey = computed(()=>app.view==='toc-search' || app.view==='library'
   ? library.selected?.book_key || library.tocBookFilter || '' : books.active)
 const title = computed(() => {
   if (app.view === 'home') return '教辅处理与知识库工作台 · 请选择功能区'
-  if (app.view === 'chunks') return (app.chunks.bookKey || books.active || '全库') + ' · OCR框修整与配对'
+  if (app.view === 'chunks') return (books.active || app.chunks.bookKey || '全库') + ' · 逻辑组块审校'
   if (app.view === 'toc-search') return '知识检索 · 原页阅读'
   if (app.view === 'library') return '专题书库 · 备课工作台'
   if (app.view === 'plan') return books.active + ' · 目录规划'
@@ -38,7 +38,7 @@ const tabs: { key: View; label: string }[] = [
   { key: 'plan', label: '① 目录规划' },
   { key: 'mask', label: '② 边界遮罩' },
   { key: 'toc-search', label: '③ 教辅知识库' },
-  { key: 'chunks', label: '④ OCR框修整与配对' },
+  { key: 'chunks', label: '④ 逻辑组块' },
 ]
 </script>
 <template>

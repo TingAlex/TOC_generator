@@ -593,3 +593,30 @@ export interface ChunkDeleteResponse {
   deleted_chunk_id: string
   summary: LogicalChunkSummary
 }
+
+export interface ShelfBookMeta {
+  starred: boolean
+  parent_book_key: string | null
+  companion_kind: 'answer' | 'practice' | 'supplement' | null
+  companion_label: string
+  companions: Array<{
+    book_key: string
+    title: string
+    kind: 'answer' | 'practice' | 'supplement'
+    label: string
+    has_source_pdf: boolean
+    total_pages?: number
+    block_count?: number
+  }>
+  box_stats: {
+    curated_chunks: number
+    starred_chunks: number
+    curated_pages: number
+    paired_questions: number
+  }
+}
+
+export interface ShelfMetaResponse {
+  version: number
+  books: Record<string, ShelfBookMeta>
+}

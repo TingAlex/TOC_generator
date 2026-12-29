@@ -6,7 +6,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
-from . import _http, catalog, library, onenote_blocks, paths, expert_db, logical_chunker
+from . import _http, catalog, library, onenote_blocks, paths, expert_db, logical_chunker, shelf_meta
 
 _CHUNK_JOBS: dict[str, dict] = {}
 _CHUNK_JOBS_LOCK = threading.Lock()
@@ -106,6 +106,16 @@ class LibraryService:
         if path == '/api/lib/expert/blocks':
             data = expert_db.list_expert_cards(topic=q.get('topic', [None])[0])
             return dict(data, blocks=data['cards'])
+        if path == '/api/lib/shelf-meta':
+            books = library.list_books()['books']
+            return dict(version=1, books={b['book_key']: dict(
+                starred=b.get('starred', False),
+                parent_book_key=b.get('parent_book_key'),
+                companion_kind=b.get('companion_kind'),
+                companion_label=b.get('companion_label', ''),
+                companions=b.get('companions', []),
+                box_stats=b.get('box_stats', {}),
+            ) for b in books})
         if path == '/api/lib/expert/block':
             key, b, _ = library._block(q['book'][0], q['block'][0])
             return expert_db.get_block_expert(key, b['block_id'])
@@ -244,6 +254,17 @@ class LibraryService:
         if path == '/api/lib/qa-review/rematch':
             book_key = library._book(data['book'])
             return expert_db.rematch_book(book_key)
+        if path == '/api/lib/shelf-meta':
+            kwargs = {}
+            if 'starred' in data:
+                kwargs['starred'] = data['starred']
+            if 'parent_book_key' in data:
+                kwargs['parent_book_key'] = data['parent_book_key']
+            if 'companion_kind' in data:
+                kwargs['companion_kind'] = data['companion_kind']
+            if 'companion_label' in data:
+                kwargs['companion_label'] = data['companion_label']
+            return shelf_meta.update_shelf_meta(data['book'], **kwargs)
         if path == '/api/lib/chunks/rule':
             book_key = library._book(data['book'])
             return dict(ok=True, rule_card=logical_chunker.save_book_rule_override(book_key, data))

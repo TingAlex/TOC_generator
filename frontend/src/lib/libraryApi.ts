@@ -199,4 +199,13 @@ export const libraryApi = {
     request<ChunkUpdateResponse>('chunks/append-atoms', { chunk_id: chunkId, atom_ids: atomIds }),
   chunkDelete: (chunkId: string) =>
     request<ChunkDeleteResponse>('chunks/delete', { chunk_id: chunkId }),
+  shelfMeta: () =>
+    request<import('./libraryTypes').ShelfMetaResponse>('shelf-meta'),
+  updateShelfMeta: (payload: {
+    book: string
+    starred?: boolean
+    parent_book_key?: string | null
+    companion_kind?: 'answer' | 'practice' | 'supplement'
+    companion_label?: string
+  }) => request<{ ok: boolean; book_key: string; starred: boolean }>('shelf-meta', payload),
 }

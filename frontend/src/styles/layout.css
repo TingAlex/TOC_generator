@@ -63,7 +63,8 @@ aside h1 {
   flex: 1;
   min-width: 0;
 }
-.book-copy {
+.book-copy,
+.book-star {
   padding: 1px 5px;
   font-size: 11px;
   flex: none;
