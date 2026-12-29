@@ -127,6 +127,7 @@ uv sync
 | `toc-init` | 扫描书目，生成/更新 Excel 配置 |
 | `toc-split` | Pipeline 2 单本拆分 |
 | `toc-split-all` | Pipeline 2 批量拆分（读 Excel） |
+| `toc-export-library` | 按最新虚拟块与互补遮罩增量导出独立章节 PDF（含内嵌子标题书签）并构建 DOpus 本地 SQLite 检索索引 |
 | `toc-boundaries` | `render` 判读 fresh/shared；`grid` 人工定切线；`auto-mask` 自动生成保留页眉页脚的选择性遮罩与预览 |
 | `toc-onenote-sections` | Pipeline 2.5 预建分区组 + 空分区（支持 `--local-path` 本地笔记本） |
 | `toc-onenote-clear` | 重打印前清空分区组内所有页（进回收站可恢复） |

@@ -16,6 +16,7 @@ dependencies = [
 # console_scripts 入口：库代码在 src/tocgen/，命令统一 toc-* 前缀。
 # 所有命令都应在项目根目录下运行（数据目录 books-todo/done/work 相对 CWD 解析）。
 [project.scripts]
+toc-export-library = "tocgen.cli.export_library:main"
 toc-ocr-batch = "tocgen.cli.ocr_batch:main"
 toc-catalog = "tocgen.cli.catalog:main"
 toc-library-serve = "tocgen.cli.library_serve:main"
